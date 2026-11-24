@@ -408,7 +408,6 @@ class Main(newSchedStack):
             "name": f"openci-tf-{self.stack.install_name}-image-copy",
             "env_vars": json.dumps(env_vars),
             "timeout": int(self.stack.build_timeout) + 600,
-            "use_docker": "True",
             "human_description": "openci-tf addon: copy the GHCR image to tenant ECR"
         }
         if self.stack.cloud_tags_hash:

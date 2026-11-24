@@ -168,8 +168,6 @@ def run(stackargs):
     if stack.cloud_tags_hash:
         inputargs["cloud_tags_hash"] = stack.cloud_tags_hash
 
-    inputargs["use_docker"] = "True"
-
     stack.buildgroups.insert(**inputargs)
 
     # create lambda function

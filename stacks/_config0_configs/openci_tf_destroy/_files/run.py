@@ -244,7 +244,6 @@ def _insert_image_copy(stack):
         "name": f"openci-tf-{stack.install_name}-image-copy",
         "env_vars": json.dumps(env_vars),
         "timeout": int(stack.build_timeout) + 600,
-        "use_docker": "True",
         "human_description": "openci-tf addon: delete the tenant ECR image tag"
     }
     if stack.cloud_tags_hash:

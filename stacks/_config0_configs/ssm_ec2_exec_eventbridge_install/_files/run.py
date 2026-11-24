@@ -239,8 +239,6 @@ class Main(newSchedStack):
         if stack.cloud_tags_hash:
             inputargs["cloud_tags_hash"] = stack.cloud_tags_hash
 
-        inputargs["use_docker"] = "True"
-
         stack.lambda_build.insert(**inputargs)
 
         # ---------------------------------------------------------------------
