@@ -21,7 +21,6 @@ from config0_publisher.terraform import TFConstructor
 class _BuildSpecs:
 
     def __init__(self, stack):
-        self.classname = '_BuildSpecs'
         self.stack = stack
         self._init_buildspecs()
 
@@ -88,7 +87,7 @@ env:
     def _default_prebuild(self):
         lines = []
 
-        if self.ssm_params.get("DOCKER_TOKEN") and self.ssm_params.get("DOCKER_USERNAME"):
+        if self.ssm_params.get("DOCKER_TOKEN") and self.stack.get_attr("docker_registry") == "dockerhub":
             lines.append(
                 'echo $DOCKER_TOKEN | docker login --username $DOCKER_USERNAME --password-stdin')
 
@@ -128,8 +127,8 @@ env:
     @staticmethod
     def _default_dockerhub():
         lines = ['docker build -t docker.io/$DOCKER_USERNAME/$DOCKER_REPO_NAME:$COMMIT_HASH . -f Dockerfile',
-                 'docker tag docker.io/$DOCKER_USER/$DOCKER_REPO_NAME:$COMMIT_HASH docker.io/$DOCKER_USER/$DOCKER_REPO_NAME:latest',
-                 'docker push docker.io/$DOCKER_USER/$DOCKER_REPO_NAME --all-tags']
+                 'docker tag docker.io/$DOCKER_USERNAME/$DOCKER_REPO_NAME:$COMMIT_HASH docker.io/$DOCKER_USERNAME/$DOCKER_REPO_NAME:latest',
+                 'docker push docker.io/$DOCKER_USERNAME/$DOCKER_REPO_NAME --all-tags']
 
         return lines
 

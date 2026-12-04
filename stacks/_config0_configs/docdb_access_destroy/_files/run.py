@@ -114,8 +114,7 @@ def run(stackargs):
     stack.add_hostgroups("config0-hub:::aws::docdb-access-user",
                          "db_user_group")
 
-    stack.add_substack("config0-hub:::config0_core::delete_schedules")
-    stack.add_substack("config0-hub:::config0_core::delete_resources_by_time")
+    stack.add_substack("config0-hub:::config0_core::callback_delete")
 
     stack.init_variables()
     stack.init_hostgroups()
@@ -133,43 +132,11 @@ def run(stackargs):
     else:
         _drop_user(stack, role_arn)
 
-    # From here on, callback_delete's chain.
-    ref_schedule_ids = stack.parallel_ids[:]
-    ref_schedule_ids.extend(stack.sequential_ids[:])
-
-    input_values = {
-        "ref_schedule_ids": ref_schedule_ids
-    }
-
-    if stack.get_attr("keep_resources"):
-        input_values["keep_resources"] = stack.keep_resources
-
-    if stack.get_attr("parallel") not in ["None", "null", None, False, "false"]:
-        input_values["parallel_overide"] = True
-
-    stack.delete_resources_by_time.insert(display=None,
-                                          input_values=input_values)
-
-    stack.wait_all()
-
-    input_values = {}
-
-    if stack.get_attr("parallel_ids"):
-        input_values["parallel_ids"] = stack.parallel_ids
-
-    if stack.get_attr("sequential_ids"):
-        input_values["sequential_ids"] = stack.sequential_ids
-
-    if stack.get_attr("parallel") not in ["None", "null", None, False, "false"]:
-        input_values["parallel_overide"] = True
-
-    stack.delete_schedules.insert(display=None,
-                                  input_values=input_values,
-                                  automation_phase="destroying_schedules",
-                                  human_description="Delete schedules stack")
-
-    stack.wait_all()
-
-    stack.add_project_delete_callback()
+    stack.callback_delete.insert(display=None, arguments={
+        "parallel_ids": stack.parallel_ids,
+        "sequential_ids": stack.sequential_ids,
+        "keep_resources": stack.keep_resources,
+        "parallel": stack.parallel,
+    })
 
     return stack.get_results()

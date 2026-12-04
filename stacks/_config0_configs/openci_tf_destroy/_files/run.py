@@ -61,7 +61,7 @@ ADDON_DESTROY_ORDER = (
 )
 
 
-def addon_rows_by_type(stack):
+def _addon_rows_by_type(stack):
     """QUERY the add-on's rows (addon_id == the addon record id) and group them
     by resource_type. The rows are the truth of what to delete; nothing is
     read from a saved field list.
@@ -298,9 +298,8 @@ def run(stackargs):
     import os
 
     # This instruction only ever tears down. The hub renders DESTROY=True into
-    # a destroy run's environment (the worker's isDestroyRun flag; the same
-    # flag openci_tf_install's jobs key off), and the resource-order role is
-    # picked from METHOD at build time (config0_stack_runtime
+    # a destroy run's environment (the worker's isDestroyRun flag), and the
+    # resource-order role is picked from METHOD at build time (config0_stack_runtime
     # _default_resource_role: destroy -> resource/remove/execgroup, which the
     # worker routes to `config0 resource remove` -> the execgroup runs with
     # METHOD=destroy and its destroy evidence is verified). `stack run` sets
@@ -360,7 +359,7 @@ def run(stackargs):
     stack.verify_variables()
     _init_common(stack)
 
-    rows = addon_rows_by_type(stack)
+    rows = _addon_rows_by_type(stack)
 
     if rows.get("github_webhook") or rows.get("settings_item"):
         _insert_stage(stack, "register", 1200,

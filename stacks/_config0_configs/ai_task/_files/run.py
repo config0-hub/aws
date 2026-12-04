@@ -17,6 +17,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import json
 
+from jsonschema.validators import validator_for
+
 # The arguments this composition hands attempt_with_review unchanged.
 ATTEMPT_ARGUMENTS = (
     "task_schema", "acceptance_schema", "adapter", "model", "key_set_name",
@@ -39,11 +41,12 @@ ADAPTER_KEY_SETS = {
 REVIEW_RESULT_KEYS = ("score", "findings")
 
 
-def check_calls(stack):
+def _check_calls(stack):
     """Refuse at emission what the daemon or a later body would refuse, before the group exists."""
     task_schema = json.loads(stack.task_schema)
     if not isinstance(task_schema, dict):
         raise ValueError("task_schema must be a JSON object, a JSON Schema")
+    validator_for(task_schema).check_schema(task_schema)
     calls = [(stack.adapter, stack.key_set_name)]
     if stack.get_attr("review_key_set_name"):
         calls.append((stack.review_adapter, stack.review_key_set_name))
@@ -53,6 +56,7 @@ def check_calls(stack):
                        if not isinstance(review_schema, dict) or key not in review_schema.get("required", [])]
             if missing:
                 raise ValueError(f"review_task_schema must require {list(REVIEW_RESULT_KEYS)}; missing {missing}")
+            validator_for(review_schema).check_schema(review_schema)
     for adapter, key_set_name in calls:
         if key_set_name not in ADAPTER_KEY_SETS[adapter]:
             raise ValueError(
@@ -216,7 +220,7 @@ def run(stackargs):
     if len(named) != 1:
         raise ValueError(f"name the server one way: hostname, server_labels or server_id; got {named}")
 
-    check_calls(stack)
+    _check_calls(stack)
 
     group = stack.create_attempt_group(task=stack.task_name,
                                        max_attempts=stack.max_attempts,

@@ -17,9 +17,9 @@ variable "aws_default_region" {
 }
 
 variable "ami" {
-  description = "Default AMI ID to use if not using the AMI data source"
+  description = "AMI ID to launch; when null the AMI data source picks the newest image matching ami_filter and ami_owner"
   type        = string
-  default     = "ami-055750c183ca68c38"
+  default     = null
 }
 
 variable "associate_public_ip_address" {

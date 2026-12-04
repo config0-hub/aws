@@ -50,7 +50,7 @@ def _get_default_policy(stack):
         for _deny in denies:
             _statement = {
                 "Action": _deny["actions"],
-                "Effect": "Allow",
+                "Effect": "Deny",
                 "Resource": _deny["resources"]
             }
 

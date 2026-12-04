@@ -251,7 +251,7 @@ class Main(newSchedStack):
 
         The bucket the run publisher's WATCH reads, as host orders use it;
         the submit order's fire pass puts each done endpoint under it
-        (config0_cli ``handlers/agent_submit.py`` ``done_prefix``).
+        (config0_cli ``handlers/agent_submit.py`` ``_done_prefix``).
         """
         return f"s3://{self.stack.tmp_bucket}/executions/agent/{self.stack.hostname}/"
 

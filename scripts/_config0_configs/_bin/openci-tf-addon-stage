@@ -110,6 +110,7 @@ from urllib.parse import urlparse
 import urllib.request
 
 import boto3
+from botocore.exceptions import BotoCoreError, ClientError
 import requests
 
 from config0_publisher.loggerly import Config0Logger
@@ -226,14 +227,13 @@ class OpenciTfAddonStage(ResourceCmdHelper):
             raise ValueError(f'METHOD "{self.method}" not supported; expected create|destroy')
 
         self.region = os.environ["OPENCI_TF_REGION"]
-        # Same semantics as openci-tf-addon-tofu.py env(): missing OR empty is
+        # Same semantics as openci-tf-addon-tofu.py _env(): missing OR empty is
         # a broken order, never a silent default (an empty value once built the
         # SSM path /openci-tf/install//config0_outputs).
         self.project_name = os.environ.get("OPENCI_TF_PROJECT")
         if not self.project_name:
             raise KeyError("OPENCI_TF_PROJECT is required")
         self.install_ssm_prefix = f"/openci-tf/install/{self.project_name}"
-        self._checkout = None
 
         self.ssm = boto3.client("ssm", region_name=self.region)
         self.dynamodb = boto3.client("dynamodb", region_name=self.region)
@@ -241,15 +241,12 @@ class OpenciTfAddonStage(ResourceCmdHelper):
     # -- openci-tf checkout ------------------------------------------------
 
     def checkout(self):
-        """Fetch the pinned openci-tf source once; return its directory."""
-        if self._checkout:
-            return self._checkout
-        self._checkout = fetch_pinned_source(
+        """Fetch the pinned openci-tf source; return its directory."""
+        return fetch_pinned_source(
             os.environ["OPENCI_TF_REPO_URL"],
             os.environ["OPENCI_TF_GIT_REF"],
             OnDiskTmpDir().get(),
         )
-        return self._checkout
 
     # -- SSM install namespace --------------------------------------------
 
@@ -272,7 +269,7 @@ class OpenciTfAddonStage(ResourceCmdHelper):
     def _deploy_outputs(self):
         return json.loads(self._ssm_get(f"{self.install_ssm_prefix}/config0_outputs"))
 
-    def _hook_id(self, *, optional=False):
+    def _hook_id(self):
         """The GitHub webhook hook id register_repo.py recorded in SSM.
 
         register_repo.py stores it as a SecureString, so the read MUST decrypt:
@@ -281,12 +278,7 @@ class OpenciTfAddonStage(ResourceCmdHelper):
         looks like "already absent" while the real hook leaks.
         """
         name = f"{self.install_ssm_prefix}/webhook_hook_id"
-        if optional:
-            value = self._ssm_optional(name, decrypt=True)
-            if value is None:
-                return None
-        else:
-            value = self._ssm_get(name, decrypt=True)
+        value = self._ssm_get(name, decrypt=True)
         if not re.fullmatch(r"[0-9]+", value):
             raise ValueError(
                 f"SSM {name} is not a plain GitHub hook id (got {value[:12]!r}...)"
@@ -517,7 +509,7 @@ class OpenciTfAddonStage(ResourceCmdHelper):
         owner/repo and hook id (regression R1)."""
         try:
             self._write_binding(binding_param, repo, stored_webhook_url, hook_id=hook_id, state="bound")
-        except BaseException as error:
+        except (ClientError, BotoCoreError) as error:
             if created:
                 self._delete_webhook(repo, hook_id, token)
                 raise

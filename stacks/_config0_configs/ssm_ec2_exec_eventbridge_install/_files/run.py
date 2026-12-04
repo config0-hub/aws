@@ -125,7 +125,7 @@ class Main(newSchedStack):
         stack = self.stack
         stack.init_variables()
         stack.verify_variables()
-        # SubstackAdd.insert has a CLOSED signature: the child stack's args ride
+        # _SubstackAdd.insert has a CLOSED signature: the child stack's args ride
         # the ``arguments=`` dict (the setup_codebuild_ci / legacy add_codebuild_ci
         # pattern), never flat kwargs — those raise TypeError and no order emits.
         arguments = {
@@ -196,13 +196,8 @@ class Main(newSchedStack):
                                # on this srcfile path.
             "AWS_DEFAULT_REGION": stack.aws_region,
             # CodeBuild receives the sealed environment, not the parent
-            # process environment, so the lifecycle method must be explicit:
-            # docker-to-lambda.sh prints the destroy markers and skips the
-            # build when METHOD=destroy (DESTROY=True is the run-env flag the
-            # worker's on_delete walk keys off, same as run_notify_success).
-            "METHOD": "destroy"
-            if os.environ.get("DESTROY", "").lower() in ("true", "1")
-            else "create",
+            # process environment, so the lifecycle method must be explicit.
+            "METHOD": "create",
         }
 
         # Rides the CODEBUILD_PARAMS_HASH channel beside BUILD_TIMEOUT; the
@@ -265,6 +260,7 @@ class Main(newSchedStack):
             # terraform row and the parent together.
             "addon_id": self._addon_resource_id(),
             "aws_region": stack.aws_region,
+            "aws_default_region": stack.aws_region,
             "s3_bucket": stack.s3_bucket,
             "s3_key_starter": f"{key_prefix}starter.zip",
             "s3_key_callback": f"{key_prefix}callback.zip",
@@ -356,40 +352,17 @@ class Main(newSchedStack):
             "workflow_id": self.stack.workflow_id or "",
         })
 
-    def _unrecord_addon(self):
-        """Remove the typed addon row after a SUCCESSFUL destroy — idempotent
-        (a repeated destroy finds no row and deletes nothing)."""
-        rows = self.stack.get_resource(
-            resource_type="addon",
-            match={"_id": self._addon_resource_id()},
-            overlay_tfstate=False,
-        )
-        if rows:
-            self.stack.unrecord_resource(_id=self._addon_resource_id())
-
     def run_notify_success(self):
-        import os
-
         self.stack.init_variables()
         self.stack.verify_variables()
 
-        destroy = os.environ.get("DESTROY", "").lower() in ("true", "1")
-        # The typed addon row exists exactly while the add-on is installed:
-        # written here on install success, removed here on destroy success.
         # An onboarding placement (no attempt_id) records nothing, matching
         # the notifier's no-subscriber rule. The legacy "null"/"None" strings
         # are TRUTHY (the execution_id gotcha above), so they count as unset.
         attempt_id = str(self.stack.attempt_id or "")
         if attempt_id.lower() not in ("", "none", "null"):
-            if destroy:
-                self._unrecord_addon()
-            else:
-                self._record_addon()
-        # A destroy run (DESTROY=True in the run env, the same flag the
-        # worker's on_delete walk keys off) reports the REMOVAL. An install
-        # reports COMPLETED only after run_complete records the run terminal.
-        if destroy:
-            self._notify("REMOVED")
+            self._record_addon()
+        # run_complete reports Installed after the run is terminal.
         return True
 
     def run_notify_failure(self):
@@ -407,9 +380,7 @@ class Main(newSchedStack):
         return self.finalize_jobs()
 
     def schedule(self):
-        # Create the artifact bucket, install, then notify. Destroy reverses
-        # ownership: install teardown first, artifact bucket second, then the
-        # successful removal notification.
+        # Create the artifact bucket, install, then record the add-on.
         sched = self.new_schedule()
         sched.job = "bucket"
         sched.archive.timeout = 1800
@@ -417,7 +388,6 @@ class Main(newSchedStack):
         sched.human_description = "Create SSM executor Lambda artifact bucket"
         sched.on_success = ["install"]
         sched.on_failure = ["notify_failure"]
-        sched.on_delete = ["notify_success"]
         self.add_schedule()
 
         sched = self.new_schedule()
@@ -427,7 +397,6 @@ class Main(newSchedStack):
         sched.human_description = "Install SSM EC2 executor (eventbridge)"
         sched.on_success = ["notify_success"]
         sched.on_failure = ["notify_failure"]
-        sched.on_delete = ["bucket"]
         self.add_schedule()
 
         sched = self.new_schedule()

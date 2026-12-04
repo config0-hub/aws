@@ -19,6 +19,7 @@ from config0_publisher.terraform import TFConstructor
 
 
 def run(stackargs):
+    """Create an EC2 key pair, record its public half and name its SSM private half."""
     stack = newStack(stackargs)
 
     stack.parse.add_required(key="key_name",
@@ -30,7 +31,7 @@ def run(stackargs):
                              tags="tfvar,db,resource,tf_exec_env",
                              types="str")
 
-    stack.add_execgroup("config0-hub:::aws::ec2_keypair",
+    stack.add_execgroup("config0-hub:::aws::ssh_key_pair",
                         "tf_execgroup")
     stack.add_substack("config0-hub:::config0_core::tf_executor")
 
@@ -41,10 +42,11 @@ def run(stackargs):
     tf = TFConstructor(stack=stack,
                        provider="aws",
                        execgroup_name=stack.tf_execgroup.name,
+                       tf_runtime="tofu:1.11.14",
                        resource_name=stack.key_name,
                        resource_type="ssh_key_pair")
 
-    tf.include(keys=["key_name", "key_pair_id", "fingerprint"])
+    tf.include(keys=["key_name", "key_pair_id", "public_key", "private_key_ssm_path"])
 
     stack.tf_executor.insert(display=True,
                              **tf.get())

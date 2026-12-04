@@ -16,68 +16,46 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """
 
 
-def run(stackargs):
+from config0_publisher.terraform import TFConstructor
 
+
+def run(stackargs):
+    """Declare the EC2 key pair directly, with its private half kept in SSM."""
     # Instantiate authoring stack
     stack = newStack(stackargs)
 
     # Add default variables
     stack.parse.add_optional(key="name")
-    stack.parse.add_optional(key="key_name")
+    stack.parse.add_optional(key="key_name", tags="tfvar,db", types="str")
     stack.parse.add_optional(key="schedule_id")
     stack.parse.add_optional(key="run_id")
     stack.parse.add_optional(key="job_instance_id")
     stack.parse.add_optional(key="job_id")
-    stack.parse.add_optional(key="aws_default_region", default="us-east-1")
+    stack.parse.add_optional(key="aws_default_region", default="us-east-1",
+                             tags="tfvar,db,resource,tf_exec_env", types="str")
 
-    # Declare execution groups
-    stack.add_substack("config0-hub:::config0_core::new_ssh_key")
-    stack.add_substack("config0-hub:::aws::ec2_ssh_upload")
+    stack.add_execgroup("config0-hub:::aws::ssh_key_pair", "tf_execgroup")
+    stack.add_substack("config0-hub:::config0_core::tf_executor")
 
-    # Initialize Variables in stack
     stack.init_variables()
+    stack.init_execgroups()
     stack.init_substacks()
 
     if not stack.get_attr("key_name") and stack.get_attr("name"):
-        stack.set_variable("key_name", stack.name)
+        stack.set_variable("key_name", stack.name, tags="tfvar,db", types="str")
 
     if not stack.get_attr("key_name"):
-        msg = "key_name or name variable has to be set"
-        raise Exception(msg)
+        raise ValueError("key_name or name variable has to be set")
 
-    # New ssh key
-    arguments = {
-        "key_name": stack.key_name,
-        "run_id": stack.run_id,
-        "schedule_id": stack.schedule_id,
-        "job_instance_id": stack.job_instance_id,
-        "job_id": stack.job_id
-    }
-
-    inputargs = {
-        "arguments": arguments,
-        "automation_phase": "infrastructure",
-        "human_description": f'Create SSH key name {stack.key_name}'
-    }
-
-    stack.new_ssh_key.insert(display=True, **inputargs)
-
-    # Upload ssh key
-    arguments = {
-        "key_name": stack.key_name,
-        "schedule_id": stack.schedule_id,
-        "run_id": stack.run_id,
-        "job_instance_id": stack.job_instance_id,
-        "job_id": stack.job_id,
-        "aws_default_region": stack.aws_default_region
-    }
-
-    inputargs = {
-        "arguments": arguments,
-        "automation_phase": "infrastructure",
-        "human_description": f'Upload SSH public key {stack.key_name} to EC2'
-    }
-
-    stack.ec2_ssh_upload.insert(display=True, **inputargs)
+    # The existing execgroup creates the pair in EC2 and leaves the private
+    # half in SSM. Uploading the same public half again would collide with it.
+    tf = TFConstructor(stack=stack,
+                       provider="aws",
+                       execgroup_name=stack.tf_execgroup.name,
+                       tf_runtime="tofu:1.11.14",
+                       resource_name=stack.key_name,
+                       resource_type="ssh_key_pair")
+    tf.include(keys=["key_name", "key_pair_id", "public_key", "private_key_ssm_path"])
+    stack.tf_executor.insert(display=True, **tf.get())
 
     return stack.get_results()

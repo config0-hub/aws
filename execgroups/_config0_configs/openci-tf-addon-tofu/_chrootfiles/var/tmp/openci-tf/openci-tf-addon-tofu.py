@@ -59,14 +59,14 @@ STAGES = ("ecr", "deploy")
 _COMMIT_SHA = re.compile(r"[0-9a-f]{40}")
 
 
-def env(name, default=None):
+def _env(name, default=None):
     value = os.environ.get(name, default)
     if not value:
         raise KeyError(f"{name} is required")
     return value
 
 
-def install_tofu(version, bin_dir):
+def _install_tofu(version, bin_dir):
     """Put tofu:{version} on PATH (urllib + zipfile: the tfinstaller pattern).
 
     The zip is checked against its entry in the release's
@@ -100,7 +100,7 @@ def install_tofu(version, bin_dir):
     print(f"installed tofu {version} at {dst}", flush=True)
 
 
-def checkout(repo_url, git_ref, dest):
+def _checkout(repo_url, git_ref, dest):
     """Clone and pin to exactly git_ref; the resulting HEAD is verified."""
     if not _COMMIT_SHA.fullmatch(git_ref):
         raise ValueError(f"OPENCI_TF_GIT_REF must be a 40-char commit sha, got {git_ref!r}")
@@ -117,10 +117,10 @@ def checkout(repo_url, git_ref, dest):
 def _installer_argv(stage):
     argv = [
         "--stage", stage,
-        "--region", env("OPENCI_TF_REGION"),
-        "--project-name", env("OPENCI_TF_PROJECT"),
-        "--state-bucket", env("STATE_BUCKET"),
-        "--engine-name", env("ENGINE_NAME"),
+        "--region", _env("OPENCI_TF_REGION"),
+        "--project-name", _env("OPENCI_TF_PROJECT"),
+        "--state-bucket", _env("STATE_BUCKET"),
+        "--engine-name", _env("ENGINE_NAME"),
     ]
     trigger_id = os.environ.get("TRIGGER_ID")
     if stage == "deploy" and trigger_id:
@@ -141,7 +141,7 @@ def _installer(source):
 
 
 def _outputs_param():
-    return f"/openci-tf/install/{env('OPENCI_TF_PROJECT')}/config0_outputs"
+    return f"/openci-tf/install/{_env('OPENCI_TF_PROJECT')}/config0_outputs"
 
 
 def _arn_region(arn):
@@ -210,7 +210,7 @@ def _existing_state_identity(state_bucket, state_key, region, *, s3=None):
     return identity
 
 
-def verify_state_adoption(stage, *, s3=None):
+def _verify_state_adoption(stage, *, s3=None):
     """Refuse to apply against a state that belongs to a different install.
 
     When ``deploy/terraform.tfstate`` already exists in the tenant state bucket
@@ -220,9 +220,9 @@ def verify_state_adoption(stage, *, s3=None):
     install (no state) proceeds unchanged. Both the ecr and deploy stages write
     the ``deploy`` root, whose ``project_name`` output is the install identity,
     so guarding that state covers both."""
-    state_bucket = env("STATE_BUCKET")
-    project = env("OPENCI_TF_PROJECT")
-    region = env("OPENCI_TF_REGION")
+    state_bucket = _env("STATE_BUCKET")
+    project = _env("OPENCI_TF_PROJECT")
+    region = _env("OPENCI_TF_REGION")
     identity = _existing_state_identity(state_bucket, "deploy", region, s3=s3)
     if identity is None:
         print(
@@ -246,8 +246,8 @@ def verify_state_adoption(stage, *, s3=None):
     )
 
 
-def create(stage, source):
-    verify_state_adoption(stage)
+def _create(stage, source):
+    _verify_state_adoption(stage)
     subprocess.run(
         [sys.executable, "install/config0_addon.py", *_installer_argv(stage)],
         cwd=source, check=True,
@@ -265,13 +265,13 @@ def create(stage, source):
         for key, value in json.loads(completed.stdout).items()
         if not value.get("sensitive")
     }
-    boto3.client("ssm", region_name=env("OPENCI_TF_REGION")).put_parameter(
+    boto3.client("ssm", region_name=_env("OPENCI_TF_REGION")).put_parameter(
         Name=_outputs_param(), Value=json.dumps(outputs), Type="String", Overwrite=True,
     )
     print(f"deploy outputs recorded to {_outputs_param()}", flush=True)
 
 
-def state_addresses(source, root):
+def _state_addresses(source, root):
     """The managed resource addresses in one root's state (empty when none)."""
     completed = subprocess.run(
         ["tofu", f"-chdir={root}", "state", "list", "-no-color"],
@@ -280,7 +280,7 @@ def state_addresses(source, root):
     return [line.strip() for line in completed.stdout.splitlines() if line.strip()]
 
 
-def owned(addresses, targets):
+def _owned(addresses, targets):
     """The addresses under the targeted modules (all of them when targets is None)."""
     if targets is None:
         return list(addresses)
@@ -290,19 +290,19 @@ def owned(addresses, targets):
     ]
 
 
-def deploy_targets(addresses):
+def _deploy_targets(addresses):
     """The deploy stage owns every deploy-root address not under module.ecr,
     which the matching ecr stage created and removes after image cleanup."""
-    ecr = set(owned(addresses, ("module.ecr",)))
+    ecr = set(_owned(addresses, ("module.ecr",)))
     return tuple(address for address in addresses if address not in ecr)
 
 
-def destroy_root(source, root, targets=None):
+def _destroy_root(source, root, targets=None):
     """tofu destroy of the targeted modules (or the whole root); returns the
     (pre, post) counts of owned addresses in state. Nothing owned in state
     means a prior attempt already tore it down: skip the destroy so the run
     converges instead of failing on refresh."""
-    pre = owned(state_addresses(source, root), targets)
+    pre = _owned(_state_addresses(source, root), targets)
     if not pre:
         print(f"{root}: nothing owned by this stage left in state; destroy skipped", flush=True)
         return 0, 0
@@ -311,18 +311,18 @@ def destroy_root(source, root, targets=None):
          *[arg for target in targets or () for arg in ("-target", target)]],
         cwd=source, check=True,
     )
-    post = owned(state_addresses(source, root), targets)
+    post = _owned(_state_addresses(source, root), targets)
     return len(pre), len(post)
 
 
-def print_destroy_markers(pre, post):
+def _print_destroy_markers(pre, post):
     """Line-anchor the markers regardless of how the previous tool ended its output."""
     sys.stdout.write("\n")
     print(f"CONFIG0_DESTROY_PRE_STATE_COUNT={pre}")
     print(f"CONFIG0_DESTROY_POST_STATE_COUNT={post}", flush=True)
 
 
-def destroy(stage, source):
+def _destroy(stage, source):
     addon = _installer(source)
     args = addon.parse_args(_installer_argv("deploy"))
     addon.require_tofu()
@@ -330,38 +330,38 @@ def destroy(stage, source):
     if stage == "ecr":
         targets = ("module.ecr",)
     else:
-        targets = deploy_targets(state_addresses(source, "infra/deploy"))
-    pre, post = destroy_root(source, "infra/deploy", targets)
+        targets = _deploy_targets(_state_addresses(source, "infra/deploy"))
+    pre, post = _destroy_root(source, "infra/deploy", targets)
     if stage == "deploy":
         addon.prepare_root(
             args, "infra/foundation", "foundation",
             [f"aws_region={args.region}", f"name_prefix={args.project_name}"],
         )
-        foundation_pre, foundation_post = destroy_root(source, "infra/foundation")
+        foundation_pre, foundation_post = _destroy_root(source, "infra/foundation")
         pre, post = pre + foundation_pre, post + foundation_post
         import boto3
 
-        ssm = boto3.client("ssm", region_name=env("OPENCI_TF_REGION"))
+        ssm = boto3.client("ssm", region_name=_env("OPENCI_TF_REGION"))
         try:
             ssm.delete_parameter(Name=_outputs_param())
         except ssm.exceptions.ParameterNotFound:
             print(f"SSM parameter {_outputs_param()} already absent", flush=True)
-    print_destroy_markers(pre, post)
+    _print_destroy_markers(pre, post)
 
 
 def main():
-    stage = env("STAGE")
+    stage = _env("STAGE")
     if stage not in STAGES:
         raise ValueError(f'STAGE "{stage}" not supported; expected one of {STAGES}')
-    method = env("METHOD", "create")
+    method = _env("METHOD", "create")
     if method not in ("create", "destroy"):
         raise ValueError(f'METHOD "{method}" not supported; expected create|destroy')
     print(f"openci-tf addon tofu stage={stage} method={method}", flush=True)
     workdir = os.getcwd()
-    install_tofu(env("TOFU_VERSION"), os.path.join(workdir, "bin"))
-    source = checkout(env("OPENCI_TF_REPO_URL"), env("OPENCI_TF_GIT_REF"),
+    _install_tofu(_env("TOFU_VERSION"), os.path.join(workdir, "bin"))
+    source = _checkout(_env("OPENCI_TF_REPO_URL"), _env("OPENCI_TF_GIT_REF"),
                       os.path.join(workdir, "openci-tf"))
-    (create if method == "create" else destroy)(stage, source)
+    (_create if method == "create" else _destroy)(stage, source)
     print(f"openci-tf addon tofu stage={stage} method={method} complete", flush=True)
 
 

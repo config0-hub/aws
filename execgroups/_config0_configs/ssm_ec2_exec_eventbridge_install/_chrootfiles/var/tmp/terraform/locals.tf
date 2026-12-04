@@ -10,8 +10,6 @@ locals {
 
   bucket_name = "ssm-ec2-exec-eventbridge-logs-${local.account_id}-${var.install_name}"
 
-  lambda_artifacts_bucket_name = "ssm-ec2-exec-eventbridge-lambda-artifacts-${local.account_id}-${var.install_name}"
-
   dynamodb_table_name = "ssm_ec2_exec_eventbridge_tokens-${var.install_name}"
 
   starter_function_name  = "${local.name_prefix}-starter"

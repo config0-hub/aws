@@ -2,7 +2,9 @@
 
 ## Description
 
-This stack creates and uploads SSH keys to AWS EC2. It first generates a new SSH key pair and then uploads the public key to EC2, making it available for use with EC2 instances.
+This stack creates an EC2 SSH key pair directly through the `aws::ssh_key_pair` Terraform execgroup. AWS keeps the private half in SSM Parameter Store at `/ec2/keypair/<key_pair_id>`. The `ssh_key_pair` resource row records `key_name`, `key_pair_id`, `public_key` and `private_key_ssm_path`, the parameter's name. No Config0 state, order or resource row holds the private half. Removing the resource deletes the key pair and its SSM parameter.
+
+The public half is already registered in EC2. There is no separate upload or worker-owned key-generation step.
 
 ## Variables
 
@@ -26,12 +28,11 @@ None explicitly required, but either `key_name` or `name` must be set.
 
 ### Substacks
 
-- [config0-hub:::config0_core::new_ssh_key](https://api-app.config0.com/web_api/v1.0/stacks/config0-hub/new_ssh_key)
-- [config0-hub:::aws::ec2_ssh_upload](https://api-app.config0.com/web_api/v1.0/stacks/config0-hub/ec2_ssh_upload)
+- `config0-hub:::config0_core::tf_executor`
 
 ### Execgroups
 
-None
+- `config0-hub:::aws::ssh_key_pair`
 
 ### Scripts
 

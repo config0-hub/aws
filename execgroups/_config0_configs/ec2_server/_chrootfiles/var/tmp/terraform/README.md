@@ -40,7 +40,7 @@ module "ec2_instance" {
 | hostname | Hostname for the EC2 instance, used in Name tag | string | n/a | yes |
 | ssh_key_name | Name of the SSH key pair to use for the instance | string | null | no |
 | aws_default_region | AWS region where resources will be created | string | "us-east-2" | no |
-| ami | Default AMI ID to use if not using the AMI data source | string | "ami-055750c183ca68c38" | no |
+| ami | AMI ID to launch; when null the AMI data source picks the newest image matching ami_filter and ami_owner | string | null | no |
 | associate_public_ip_address | Whether to associate a public IP address with the instance | bool | true | no |
 | instance_type | EC2 instance type | string | "t3.micro" | no |
 | disktype | EBS volume type for the root block device | string | "gp2" | no |
@@ -70,7 +70,7 @@ module "ec2_instance" {
 
 - The `user_data` variable should be base64 encoded before being passed to the module
 - Security groups should be passed as a comma-separated string
-- Default AMI is set to Ubuntu 20.04 LTS
+- Without `ami`, the newest image matching `ami_filter` and `ami_owner` is used (Ubuntu 24.04 by default)
 
 ## License
 

@@ -17,6 +17,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import json
 
+from jsonschema.validators import validator_for
+
 # The submit arguments this composition hands agent_submit unchanged.
 SUBMIT_ARGUMENTS = (
     "call_name", "task", "task_schema", "adapter", "model", "key_set_name",
@@ -34,12 +36,12 @@ ADAPTER_KEY_SETS = {
 }
 
 
-def per_run_hostname(run_id):
+def _per_run_hostname(run_id):
     """Per-run server hostname: ai- plus the run id with underscores as hyphens."""
     return f"ai-{run_id.replace('_', '-')}"
 
 
-def check_call(stack):
+def _check_call(stack):
     """Refuse at emission what the daemon would refuse after the brief is written.
 
     The daemon deletes a brief it cannot read and the order then waits out
@@ -49,6 +51,7 @@ def check_call(stack):
     task_schema = json.loads(stack.task_schema)
     if not isinstance(task_schema, dict):
         raise ValueError("task_schema must be a JSON object, a JSON Schema")
+    validator_for(task_schema).check_schema(task_schema)
     if stack.key_set_name not in ADAPTER_KEY_SETS[stack.adapter]:
         raise ValueError(
             f"{stack.adapter} takes the key set {' or '.join(ADAPTER_KEY_SETS[stack.adapter])}, "
@@ -162,9 +165,9 @@ def run(stackargs):
     stack.init_substacks()
 
     # The call's own checks, before the server exists (agent_submit repeats them).
-    check_call(stack)
+    _check_call(stack)
 
-    hostname = per_run_hostname(stack.run_id)
+    hostname = _per_run_hostname(stack.run_id)
     # agent_server names the instance role agent-server-<hostname>, and IAM caps
     # a role name at 64 characters: refused here, before the server, not in Terraform.
     role_name = f"agent-server-{hostname}"

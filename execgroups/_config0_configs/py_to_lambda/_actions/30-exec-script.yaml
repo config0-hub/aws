@@ -1,2 +1,0 @@
-scripts:
-- config0-hub:::aws::docker-to-lambda.sh

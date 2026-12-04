@@ -14,7 +14,6 @@ This Terraform module creates:
 
 - OpenTofu >= 1.5.0 (or Terraform)
 - AWS Provider ~> 5.0
-- Template Provider ~> 2.2
 
 ## Usage
 

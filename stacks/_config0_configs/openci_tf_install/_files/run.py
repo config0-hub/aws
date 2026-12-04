@@ -268,7 +268,7 @@ class Main(newSchedStack):
 
         build_envs = self._stage_env_vars(stage)
         build_envs.update({
-            "METHOD": "destroy" if self._destroying() else "create",
+            "METHOD": "create",
             "TOFU_VERSION": self.stack.tofu_version,
             "STATEFUL_ID": stateful_id,
             "TMP_BUCKET": self.stack.tmp_bucket,
@@ -334,19 +334,14 @@ class Main(newSchedStack):
         self.stack.init_variables()
         self.stack.verify_variables()
         self._init_common()
-        if not self._destroying():
-            self._record_addon_row(
-                "ecr_repository", self.stack.openci_tf_project,
-                f"ECR repository {self.stack.openci_tf_project}",
-                repository_name=self.stack.openci_tf_project,
-            )
+        self._record_addon_row(
+            "ecr_repository", self.stack.openci_tf_project,
+            f"ECR repository {self.stack.openci_tf_project}",
+            repository_name=self.stack.openci_tf_project,
+        )
         self._insert_tofu_stage(
             "ecr", 900,
-            human_description=(
-                "openci-tf addon: destroy the ECR repository"
-                if self._destroying()
-                else "openci-tf addon: create the ECR repository"
-            ),
+            human_description="openci-tf addon: create the ECR repository",
         )
         return True
 
@@ -361,13 +356,12 @@ class Main(newSchedStack):
         stateful_id = self._stage_stateful_id("image-copy")
         run_share_dir = os.path.join(self.stack.share_dir, stateful_id)
 
-        if not self._destroying():
-            self._record_addon_row(
-                "ecr_image", f"{self.stack.openci_tf_project}:{self.stack.image_tag}",
-                f"ECR image {self.stack.openci_tf_project}:{self.stack.image_tag}",
-                repository_name=self.stack.openci_tf_project,
-                image_tag=self.stack.image_tag,
-            )
+        self._record_addon_row(
+            "ecr_image", f"{self.stack.openci_tf_project}:{self.stack.image_tag}",
+            f"ECR image {self.stack.openci_tf_project}:{self.stack.image_tag}",
+            repository_name=self.stack.openci_tf_project,
+            image_tag=self.stack.image_tag,
+        )
 
         build_envs = {
             "GHCR_IMAGE": self.stack.ghcr_image,
@@ -386,9 +380,7 @@ class Main(newSchedStack):
             "AWS_DEFAULT_REGION": self.stack.aws_default_region,
             # CodeBuild receives a sealed environment rather than the parent
             # process environment, so the lifecycle method must be explicit.
-            "METHOD": "destroy"
-            if os.environ.get("DESTROY", "").lower() in ("true", "1")
-            else "create",
+            "METHOD": "create",
         }
         if self.stack.get_attr("compute_type"):
             build_envs["BUILD_COMPUTE_TYPE"] = self.stack.compute_type
@@ -420,30 +412,25 @@ class Main(newSchedStack):
         self.stack.init_variables()
         self.stack.verify_variables()
         self._init_common()
-        if not self._destroying():
-            # The tofu roots (infra/foundation, infra/deploy) keep their state
-            # under openci-tf's OWN backend in the tenant state bucket; this
-            # row is not a config0 state-backed row (no stateful_id /
-            # remote_stateful_bucket pointer, so the read overlay never tries
-            # to read it). Its deleter is the tofu deploy stage with
-            # METHOD=destroy; the outputs parameter is the absence evidence.
-            self._record_addon_row(
-                "openci_tf_deploy", self.stack.openci_tf_project,
-                f"openci-tf deploy {self.stack.openci_tf_project}",
-                openci_tf_project=self.stack.openci_tf_project,
-                state_bucket=self.stack.remote_stateful_bucket,
-                state_roots=["infra/foundation", "infra/deploy"],
-                outputs_ssm_path=(
-                    f"/openci-tf/install/{self.stack.openci_tf_project}/config0_outputs"
-                ),
-            )
+        # The tofu roots (infra/foundation, infra/deploy) keep their state
+        # under openci-tf's OWN backend in the tenant state bucket; this
+        # row is not a config0 state-backed row (no stateful_id /
+        # remote_stateful_bucket pointer, so the read overlay never tries
+        # to read it). Its deleter is the tofu deploy stage with
+        # METHOD=destroy; the outputs parameter is the absence evidence.
+        self._record_addon_row(
+            "openci_tf_deploy", self.stack.openci_tf_project,
+            f"openci-tf deploy {self.stack.openci_tf_project}",
+            openci_tf_project=self.stack.openci_tf_project,
+            state_bucket=self.stack.remote_stateful_bucket,
+            state_roots=["infra/foundation", "infra/deploy"],
+            outputs_ssm_path=(
+                f"/openci-tf/install/{self.stack.openci_tf_project}/config0_outputs"
+            ),
+        )
         self._insert_tofu_stage(
             "deploy", 2400,
-            human_description=(
-                "openci-tf addon: destroy deploy and foundation"
-                if self._destroying()
-                else "openci-tf addon: apply foundation and deploy"
-            ),
+            human_description="openci-tf addon: apply foundation and deploy",
         )
         return True
 
@@ -454,8 +441,7 @@ class Main(newSchedStack):
         self.stack.verify_variables()
         self._init_common()
 
-        destroying = os.environ.get("DESTROY", "").lower() in ("true", "1")
-        if not destroying and not os.environ.get("GITOPS_TOKEN"):
+        if not os.environ.get("GITOPS_TOKEN"):
             raise ValueError(
                 "openci-tf addon install: GITOPS_TOKEN is missing from the "
                 "encrypted run environment"
@@ -467,11 +453,7 @@ class Main(newSchedStack):
         # token value, only the ordinary token-stage work.
         self._insert_stage(
             "token", 900,
-            human_description=(
-                "openci-tf addon: delete the clone token from SSM"
-                if destroying
-                else "openci-tf addon: store the clone token in SSM"
-            ),
+            human_description="openci-tf addon: store the clone token in SSM",
         )
         return True
 
@@ -481,18 +463,9 @@ class Main(newSchedStack):
         self._init_common()
         self._insert_stage(
             "register", 1200,
-            human_description=(
-                "openci-tf addon: close pipeline PRs and remove registration"
-                if self._destroying()
-                else "openci-tf addon: register the repository and webhook"
-            ),
+            human_description="openci-tf addon: register the repository and webhook",
         )
         return True
-
-    def _destroying(self):
-        import os
-
-        return os.environ.get("DESTROY", "").lower() in ("true", "1")
 
     def run_record(self):
         import shlex
@@ -500,20 +473,6 @@ class Main(newSchedStack):
         self.stack.init_variables()
         self.stack.verify_variables()
         self._init_common()
-
-        if self._destroying():
-            rows = self.stack.get_resource(
-                match={"_id": self.stack.addon_resource_id},
-                overlay_tfstate=False,
-            )
-            if rows:
-                self.stack.unrecord_resource(_id=self.stack.addon_resource_id)
-            else:
-                print(
-                    "openci-tf addon: record already absent after a prior "
-                    "successful teardown attempt"
-                )
-            return True
 
         self._insert_stage(
             "record", 900,
@@ -527,8 +486,7 @@ class Main(newSchedStack):
         # stage promoted settings_table_name onto the addon record, re-register
         # every same-repo pipeline's state pairs (a fresh install has no
         # pipelines — the verb states that and exits 0). Orders in one job run
-        # sequentially, so this always follows the record stage. Skipped on the
-        # destroy chain (the settings table is about to go).
+        # sequentially, so this always follows the record stage.
         #
         # role: the verb writes openci-tf-settings in the run's target account,
         # exactly what the day-one code's register_state_pairs does. The worker
@@ -551,17 +509,10 @@ class Main(newSchedStack):
         return True
 
     def run_notify_success(self):
-        import os
-
         self.stack.init_variables()
         self.stack.verify_variables()
         self._init_common()
-        # On a destroy run (the hub renders DESTROY=True into the run env, the
-        # same flag the worker's on_delete walk keys off) the success notifier
-        # reports the REMOVAL. An install reports COMPLETED only after
-        # run_complete records the run terminal.
-        if os.environ.get("DESTROY", "").lower() in ("true", "1"):
-            self._notify("REMOVED")
+        # run_complete reports Installed after the run is terminal.
         return True
 
     def run_notify_failure(self):
@@ -586,11 +537,6 @@ class Main(newSchedStack):
     def schedule(self):
         # Install chain: ecr -> image_copy -> deploy -> token -> register ->
         # record -> notify_success; every stage fails into notify_failure.
-        # Destroy chain (on_delete, walked by a destroy run): register ->
-        # deploy -> image_copy -> ecr -> token (LAST EXTERNAL SIDE EFFECT) ->
-        # record -> notify_success reports the removal. The first destroy stage
-        # is not a generic record-remove order, and the typed add-on row remains
-        # as durable cleanup identity until token deletion succeeds.
         sched = self.new_schedule()
         sched.job = "ecr"
         sched.archive.timeout = 1800
@@ -598,7 +544,6 @@ class Main(newSchedStack):
         sched.human_description = "openci-tf addon: ECR repository"
         sched.on_success = ["image_copy"]
         sched.on_failure = ["notify_failure"]
-        sched.on_delete = ["token"]
         self.add_schedule()
 
         sched = self.new_schedule()
@@ -608,7 +553,6 @@ class Main(newSchedStack):
         sched.human_description = "openci-tf addon: image copy GHCR -> ECR"
         sched.on_success = ["deploy"]
         sched.on_failure = ["notify_failure"]
-        sched.on_delete = ["ecr"]
         self.add_schedule()
 
         sched = self.new_schedule()
@@ -618,7 +562,6 @@ class Main(newSchedStack):
         sched.human_description = "openci-tf addon: foundation + deploy apply"
         sched.on_success = ["token"]
         sched.on_failure = ["notify_failure"]
-        sched.on_delete = ["image_copy"]
         self.add_schedule()
 
         sched = self.new_schedule()
@@ -628,7 +571,6 @@ class Main(newSchedStack):
         sched.human_description = "openci-tf addon: clone token to SSM"
         sched.on_success = ["register"]
         sched.on_failure = ["notify_failure"]
-        sched.on_delete = ["record"]
         self.add_schedule()
 
         sched = self.new_schedule()
@@ -638,7 +580,6 @@ class Main(newSchedStack):
         sched.human_description = "openci-tf addon: repository registration"
         sched.on_success = ["record"]
         sched.on_failure = ["notify_failure"]
-        sched.on_delete = ["deploy"]
         self.add_schedule()
 
         sched = self.new_schedule()
@@ -648,7 +589,6 @@ class Main(newSchedStack):
         sched.human_description = "openci-tf addon: resource record"
         sched.on_success = ["notify_success"]
         sched.on_failure = ["notify_failure"]
-        sched.on_delete = ["notify_success"]
         self.add_schedule()
 
         sched = self.new_schedule()

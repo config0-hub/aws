@@ -17,6 +17,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import json
 
+from jsonschema.validators import validator_for
+
 # Every value the submit order's fire pass reads from its inputted values
 # (config0_cli handlers/agent_submit.py), copied from the stack arguments.
 # No task: the fire pass runs the attempt group row's current brief.
@@ -41,7 +43,7 @@ ADAPTER_KEY_SETS = {
 }
 
 
-def check_call(stack):
+def _check_call(stack):
     """Refuse at emission what the daemon would refuse after the brief is written.
 
     The daemon deletes a brief it cannot read and the order then waits out
@@ -51,6 +53,7 @@ def check_call(stack):
     task_schema = json.loads(stack.task_schema)
     if not isinstance(task_schema, dict):
         raise ValueError("task_schema must be a JSON object, a JSON Schema")
+    validator_for(task_schema).check_schema(task_schema)
     if stack.key_set_name not in ADAPTER_KEY_SETS[stack.adapter]:
         raise ValueError(
             f"{stack.adapter} takes the key set {' or '.join(ADAPTER_KEY_SETS[stack.adapter])}, "
@@ -182,7 +185,7 @@ def run(stackargs):
     if len(named) != 1:
         raise ValueError(f"name the server one way: hostname, server_labels or server_id; got {named}")
 
-    task_schema = check_call(stack)
+    task_schema = _check_call(stack)
 
     # The row is at this attempt: the previous attempt's last order moved it
     # here, or this is attempt 1. A review runs after the work: in_progress.

@@ -31,9 +31,6 @@ This stack creates an AWS EC2 instance with an optional EBS volume attachment. I
 | subnet_ids | Comma-delimited subnet IDs | &nbsp; |
 | volume_name | Additional EBS volume name | &nbsp; |
 | volume_size | Additional EBS volume size in GB | &nbsp; |
-| volume_mountpoint | Additional volume mount path | &nbsp; |
-| volume_fstype | Additional volume filesystem type | &nbsp; |
-| config_network | Network type for volume configuration (private/public) | private |
 
 ## Dependencies
 

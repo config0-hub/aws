@@ -1,6 +1,6 @@
 # EC2 Instance resource
 resource "aws_instance" "default" {
-  ami                         = data.aws_ami.default.id
+  ami                         = var.ami != null ? var.ami : data.aws_ami.default[0].id
   instance_type               = var.instance_type
   associate_public_ip_address = var.associate_public_ip_address
   key_name                    = var.ssh_key_name

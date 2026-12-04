@@ -127,7 +127,7 @@ class Main(newSchedStack):
 
         return True
 
-    def _notify(self, status, error=None):
+    def _notify(self, status, error):
         """Emit the gitops status-producer order (`config0 gitops notify`)."""
         import shlex
 
@@ -140,9 +140,8 @@ class Main(newSchedStack):
             f"attempt_id={self.stack.attempt_id}",
             f"status={status}",
             f"resource_id={self._addon_resource_id()}",
+            f"error={error}",
         ]
-        if error:
-            parts.append(f"error={error}")
 
         self.stack.add_external_cmd(
             cmd=" ".join(shlex.quote(part) for part in parts),

@@ -42,9 +42,9 @@ Two module behaviours are pinned down here on purpose:
 ## Runtime
 
 `required_version >= 1.3` and `hashicorp/aws >= 5.0` are the module's floors. No lock
-file ships with this execgroup: `tofu init` resolves the provider at run time (the
-2026-10-16 rule: any Terraform or OpenTofu version runs). The `aws_codebuild` stack
-names `tofu:1.11.14`.
+file ships with this execgroup: `tofu init` resolves the provider at run time. The
+2026-10-16 rule allows any Terraform or OpenTofu version from 1.10 (the S3 state lock needs it, CON-75).
+The `aws_codebuild` stack names `tofu:1.11.14`.
 
 Validated 2026-10-17 with `tofu 1.11.14` and `terraform 1.11.4`, each
 `init -backend=false` then `validate`.

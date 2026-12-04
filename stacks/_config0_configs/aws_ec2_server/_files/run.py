@@ -119,21 +119,6 @@ def run(stackargs):
                              types="int",
                              tags="ebs")
 
-    stack.parse.add_optional(key="volume_mountpoint",
-                             types="str",
-                             tags="ebs")
-
-    stack.parse.add_optional(key="volume_fstype",
-                             types="str",
-                             tags="ebs")
-
-    # the config network to configure the volume
-    stack.parse.add_optional(key="config_network",
-                             choices=["private", "public"],
-                             types="str",
-                             tags="ebs",
-                             default="private")
-
     # substacks for volumes
     stack.add_substack('config0-hub:::aws_storage::ebs_volume')
 
@@ -221,7 +206,7 @@ def run(stackargs):
         return stack.get_results()
 
     ##########################################################
-    # OPTIONAL mounting of extra volume
+    # OPTIONAL creation of extra volume
     # extra disk requires minimally
     # volume_name and volume_size
     ##########################################################

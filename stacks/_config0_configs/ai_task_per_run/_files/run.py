@@ -17,6 +17,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import json
 
+from jsonschema.validators import validator_for
+
 # The arguments this composition hands ai_task unchanged.
 TASK_ARGUMENTS = (
     "task_name", "task", "max_attempts", "result_selector",
@@ -36,7 +38,7 @@ ADAPTER_KEY_SETS = {
 }
 
 
-def per_run_hostname(run_id):
+def _per_run_hostname(run_id):
     """Per-run server hostname: ai- plus the run id with underscores as hyphens."""
     return f"ai-{run_id.replace('_', '-')}"
 
@@ -45,11 +47,12 @@ def per_run_hostname(run_id):
 REVIEW_RESULT_KEYS = ("score", "findings")
 
 
-def check_calls(stack):
+def _check_calls(stack):
     """Refuse at emission what the daemon or a later body would refuse, before the server exists."""
     task_schema = json.loads(stack.task_schema)
     if not isinstance(task_schema, dict):
         raise ValueError("task_schema must be a JSON object, a JSON Schema")
+    validator_for(task_schema).check_schema(task_schema)
     calls = [(stack.adapter, stack.key_set_name)]
     if stack.get_attr("review_key_set_name"):
         calls.append((stack.review_adapter, stack.review_key_set_name))
@@ -59,6 +62,7 @@ def check_calls(stack):
                        if not isinstance(review_schema, dict) or key not in review_schema.get("required", [])]
             if missing:
                 raise ValueError(f"review_task_schema must require {list(REVIEW_RESULT_KEYS)}; missing {missing}")
+            validator_for(review_schema).check_schema(review_schema)
     for adapter, key_set_name in calls:
         if key_set_name not in ADAPTER_KEY_SETS[adapter]:
             raise ValueError(
@@ -224,9 +228,9 @@ def run(stackargs):
     stack.init_substacks()
 
     # ai_task's own checks, before the server exists (ai_task repeats them).
-    check_calls(stack)
+    _check_calls(stack)
 
-    hostname = per_run_hostname(stack.run_id)
+    hostname = _per_run_hostname(stack.run_id)
     # agent_server names the instance role agent-server-<hostname>, and IAM caps
     # a role name at 64 characters: refused here, before the server, not in Terraform.
     role_name = f"agent-server-{hostname}"

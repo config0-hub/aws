@@ -93,9 +93,8 @@ def run(stackargs):
     stack.init_substacks()
 
     # ref 5490734650346
-    stack.add_execgroup(f"{stack.config0_lambda_execgroup_name} {stack.py_to_lambda.name}",
-                        "buildgroups",
-                        overide=True)
+    stack.add_execgroup(f"{stack.config0_lambda_execgroup_name},{stack.py_to_lambda.name}",
+                        "buildgroups")
 
     if not stack.execution_id and os.environ.get("EXECUTION_ID"):
         stack.set_variable("execution_id", os.environ["EXECUTION_ID"])
@@ -129,6 +128,7 @@ def run(stackargs):
                                            # runs ${SCRIPT_NAME:-docker-to-lambda.sh}
                                            # (codebuild_srcfile_helper.py SRCFILE_BUILD_CMDS)
         'BUILD_TIMEOUT': stack.build_timeout,
+        'DIRECT': "True",  # Docker needs the engine's privileged CodeBuild delivery.
         "AWS_DEFAULT_REGION": stack.aws_default_region
     }
 
