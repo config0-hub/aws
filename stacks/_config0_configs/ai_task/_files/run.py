@@ -64,6 +64,9 @@ def _check_calls(stack):
             )
     if not stack.repository_url.startswith("https://"):
         raise ValueError(f"repository_url must be an https:// URL: {stack.repository_url!r}")
+    if not stack.repository_credential_set_name:
+        raise ValueError("repository_credential_set_name is empty: each attempt's commit is pushed, "
+                         "so the repository needs a token that can write")
     if stack.max_turns < 1 or stack.max_budget_usd <= 0:
         raise ValueError("max_turns must be at least 1 and max_budget_usd above 0")
     if not stack.artifact_prefix.startswith("s3://") or len(stack.artifact_prefix) <= len("s3://"):
@@ -78,7 +81,9 @@ def run(stackargs):
     """Layer 3, the AI task (provisional, design J): one task's bounded attempts with review and ask.
 
     1. Creates the run's attempt_groups row for the task, create-only:
-       queued, attempt 1, max_attempts, the task text as brief 1.
+       queued, attempt 1, max_attempts, the task text as brief 1 and the
+       attempt branch's name; attempt n+1 starts from attempt n's commit on
+       that branch.
     2. Inserts attempt_with_review once per attempt, max_attempts insert
        rows chained by dependency, each with attempt_group_id and its
        attempt. Each body runs at its attempt's turn and its calls read the
@@ -146,7 +151,9 @@ def run(stackargs):
                              default="",
                              types="str")
 
-    stack.parse.add_optional(key="repository_credential_set_name",
+    # The repository token's input variable set. The daemon pushes each
+    # attempt's commit to the attempt branch, so the token must write.
+    stack.parse.add_required(key="repository_credential_set_name",
                              types="str")
 
     stack.parse.add_required(key="max_turns",

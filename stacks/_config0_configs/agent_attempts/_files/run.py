@@ -54,6 +54,9 @@ def _check_call(stack):
         )
     if not stack.repository_url.startswith("https://"):
         raise ValueError(f"repository_url must be an https:// URL: {stack.repository_url!r}")
+    if not stack.repository_credential_set_name:
+        raise ValueError("repository_credential_set_name is empty: each attempt's commit is pushed, "
+                         "so the repository needs a token that can write")
     if stack.max_turns < 1 or stack.max_budget_usd <= 0:
         raise ValueError("max_turns must be at least 1 and max_budget_usd above 0")
     if not stack.artifact_prefix.startswith("s3://") or len(stack.artifact_prefix) <= len("s3://"):
@@ -65,9 +68,10 @@ def run(stackargs):
     """One task's bounded attempts, unrolled at emission (design §2a, I1, J4).
 
     1. Creates the run's attempt_groups row for the task, create-only:
-       queued, attempt 1, max_attempts, the task text as brief 1. Its _id is
-       an md5 over the run id and task_name, so a re-run of this order finds
-       the row and gets it back unchanged.
+       queued, attempt 1, max_attempts, the task text as brief 1 and the
+       attempt branch's name; attempt n+1 starts from attempt n's commit on
+       that branch. Its _id is an md5 over the run id and task_name, so a
+       re-run of this order finds the row and gets it back unchanged.
     2. Inserts agent_call once per attempt, max_attempts insert rows chained
        by dependency, each with attempt_group_id and its attempt. An insert
        mints its attempt's orders only at its turn, after the previous
@@ -133,7 +137,9 @@ def run(stackargs):
                              default="",
                              types="str")
 
-    stack.parse.add_optional(key="repository_credential_set_name",
+    # The repository token's input variable set. The daemon pushes each
+    # attempt's commit to the attempt branch, so the token must write.
+    stack.parse.add_required(key="repository_credential_set_name",
                              types="str")
 
     stack.parse.add_required(key="max_turns",

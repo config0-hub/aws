@@ -70,6 +70,9 @@ def _check_calls(stack):
             )
     if not stack.repository_url.startswith("https://"):
         raise ValueError(f"repository_url must be an https:// URL: {stack.repository_url!r}")
+    if not stack.repository_credential_set_name:
+        raise ValueError("repository_credential_set_name is empty: each attempt's commit is pushed, "
+                         "so the repository needs a token that can write")
     if stack.max_turns < 1 or stack.max_budget_usd <= 0:
         raise ValueError("max_turns must be at least 1 and max_budget_usd above 0")
     if not stack.artifact_prefix.startswith("s3://") or len(stack.artifact_prefix) <= len("s3://"):
@@ -165,7 +168,9 @@ def run(stackargs):
                              default="",
                              types="str")
 
-    stack.parse.add_optional(key="repository_credential_set_name",
+    # The repository token's input variable set. The daemon pushes each
+    # attempt's commit to the attempt branch, so the token must write.
+    stack.parse.add_required(key="repository_credential_set_name",
                              types="str")
 
     stack.parse.add_required(key="max_turns",
@@ -239,10 +244,9 @@ def run(stackargs):
                          "IAM allows at most 64, so the run id may be at most 48")
 
     # The exact named reads of the work and review submit orders, nothing wider.
-    key_set_names = [stack.key_set_name]
-    for key in ("repository_credential_set_name", "review_key_set_name"):
-        if stack.get_attr(key):
-            key_set_names.append(stack.get_attr(key))
+    key_set_names = [stack.key_set_name, stack.repository_credential_set_name]
+    if stack.get_attr("review_key_set_name"):
+        key_set_names.append(stack.review_key_set_name)
 
     server_arguments = {
         # agent_server is a Class Helper: run its server job alone, as
