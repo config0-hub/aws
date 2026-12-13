@@ -21,7 +21,8 @@ from jsonschema.validators import validator_for
 
 # Every value the submit order's fire pass reads from its inputted values
 # (config0_cli handlers/agent_submit.py), copied from the stack arguments.
-# No task: the fire pass runs the attempt group row's current brief.
+# No task for a work call or a plain review: the fire pass runs the attempt
+# group row's current brief. A judge and the final judge carry their task.
 SUBMIT_KEYS = (
     "call", "call_name", "adapter", "model", "key_set_name",
     "repository_url", "branch", "repository_credential_set_name",
@@ -65,9 +66,16 @@ def _check_call(stack):
         raise ValueError("max_turns must be at least 1 and max_budget_usd above 0")
     if not stack.artifact_prefix.startswith("s3://") or len(stack.artifact_prefix) <= len("s3://"):
         raise ValueError(f"artifact_prefix must be s3://<bucket>/<prefix>: {stack.artifact_prefix!r}")
+    if stack.call != "work" and stack.writes_evaluated != "no":
+        raise ValueError(f"a {stack.call} call never writes evaluated: the ask order after it does "
+                         "(writes_evaluated no)")
+    if stack.call == "judge" and not all(stack.get_attr(key) for key in ("task", "task_name", "area")):
+        raise ValueError("a judge call needs its task (the author's prompt), task_name and area")
+    if stack.call == "review" and stack.get_attr("task") and not all(
+            stack.get_attr(key) for key in ("task_name", "judge_areas")):
+        raise ValueError("the final judge (a review call with a task) needs task_name and judge_areas "
+                         "to read the judges' verdicts")
     if stack.call == "review":
-        if stack.writes_evaluated != "no":
-            raise ValueError("a review call never writes evaluated: the ask order after it does (writes_evaluated no)")
         missing = [key for key in REVIEW_RESULT_KEYS if key not in task_schema.get("required", [])]
         if missing:
             raise ValueError(f"a review call's task_schema must require {list(REVIEW_RESULT_KEYS)}; missing {missing}")
@@ -91,6 +99,17 @@ def run(stackargs):
     pass runs brief n plus the work's diff, then inserts agent_evaluate.
     The review never grades its own work and never writes evaluated.
 
+    call judge (an author's judge): like a review, it runs only after
+    succeeded work and emits nothing after failed work. Its submit order
+    runs the author's task as written, and its evaluation order writes the
+    checked result to the run store at ai-eval / task_name / attempt / area.
+
+    The final judge is call review with the author's task. Its body reads
+    this attempt's verdicts with stack.run_store.get_ai(task_name) and adds
+    them to the author's task; the pass rules live only in that task. The
+    verdicts must be exactly the judge_areas it is given, or it fails loud:
+    the judges' evaluation orders write them first.
+
     Every row carries attempt_group_id and attempt: the submit order, the
     agent_evaluate insert and exec rows, and the evaluation order.
     """
@@ -106,7 +125,7 @@ def run(stackargs):
 
     # Which attempts[n] sub-entry the two orders write (design J).
     stack.parse.add_required(key="call",
-                             choices=["work", "review"],
+                             choices=["work", "review", "judge"],
                              types="str")
 
     # yes: the evaluation order is the attempt's last and writes evaluated
@@ -119,6 +138,22 @@ def run(stackargs):
 
     # The agent_result row's name: unique in the run, so one per attempt.
     stack.parse.add_required(key="call_name",
+                             types="str")
+
+    # A judge's and the final judge's prompt, the author's, sent as written.
+    stack.parse.add_optional(key="task",
+                             types="str")
+
+    # A judge's and the final judge's run store path: ai-eval / task_name / attempt / area.
+    stack.parse.add_optional(key="task_name",
+                             types="str")
+
+    stack.parse.add_optional(key="area",
+                             types="str")
+
+    # The final judge's declared judge areas, a JSON list: its verdicts must
+    # be exactly these areas.
+    stack.parse.add_optional(key="judge_areas",
                              types="str")
 
     # The JSON Schema the task result must match.
@@ -192,7 +227,7 @@ def run(stackargs):
     group = stack.get_resource(match={"_id": stack.attempt_group_id},
                                must_be_one=True,
                                overlay_tfstate=False)[0]
-    statuses = ("in_progress",) if stack.call == "review" else ("queued", "in_progress")
+    statuses = ("queued", "in_progress") if stack.call == "work" else ("in_progress",)
     if group.get("status") not in statuses or group.get("attempt") != stack.attempt:
         raise ValueError(
             f"attempt group {stack.attempt_group_id} reads status={group.get('status')!r} "
@@ -200,14 +235,14 @@ def run(stackargs):
             f"while the group is {' or '.join(statuses)} at its attempt"
         )
 
-    if stack.call == "review":
+    if stack.call != "work":
         # The work's evaluation (writes_evaluated no) recorded its outcome.
         outcome = next((item.get("outcome") for item in group.get("attempts") or []
                         if item.get("attempt") == stack.attempt), None)
         if outcome not in ("succeeded", "failed"):
             raise ValueError(
                 f"attempt {stack.attempt} of group {stack.attempt_group_id} records no work outcome; "
-                "the work's evaluation order records it before the review call"
+                f"the work's evaluation order records it before the {stack.call} call"
             )
         if outcome == "failed":
             # Nothing to review: no model is called, no order is emitted.
@@ -215,6 +250,20 @@ def run(stackargs):
 
     overide_values = {key: stack.get_attr(key) for key in SUBMIT_KEYS if stack.get_attr(key) is not None}
     overide_values["task_schema"] = task_schema
+    if stack.call == "judge":
+        overide_values["task"] = stack.task
+    elif stack.get_attr("task"):
+        # The final judge: this attempt's verdicts, keyed by area, after the author's prompt.
+        verdicts = stack.run_store.get_ai(stack.task_name) or {}
+        areas = json.loads(stack.judge_areas)
+        if sorted(verdicts) != sorted(areas):
+            raise ValueError(
+                f"the final judge of attempt {stack.attempt} of {stack.task_name!r} found verdicts for "
+                f"{sorted(verdicts)} in the run store, not for the judges {sorted(areas)}; each judge's "
+                "evaluation order writes one before the final judge runs"
+            )
+        overide_values["task"] = (f"{stack.task}\n\nThe judges' verdicts for this attempt, by area:\n"
+                                  f"{json.dumps(verdicts, indent=2, sort_keys=True)}")
     if stack.get_attr("server_labels"):
         server_labels = json.loads(stack.server_labels)
         if not isinstance(server_labels, dict):
@@ -241,6 +290,12 @@ def run(stackargs):
     }
     if stack.get_attr("acceptance_schema"):
         evaluate_arguments["acceptance_schema"] = stack.acceptance_schema
+    if stack.call == "judge":
+        # JSON text keeps the attempt an int: "1" would be another run store row.
+        evaluate_arguments.update(
+            call_name=stack.call_name,
+            run_store_key=json.dumps(["ai-eval", stack.task_name, stack.attempt, stack.area]),
+        )
 
     stack.agent_evaluate.insert(display=True,
                                 arguments=evaluate_arguments,

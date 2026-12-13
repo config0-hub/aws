@@ -31,7 +31,9 @@ def run(stackargs):
     the outcome and the refs on attempts[n], exit 0 either way; the ask
     order decides. call review (writes_evaluated no): the score, review_ref
     and log_ref, only after the review's checks; a bad review writes
-    nothing and exits non-zero.
+    nothing and exits non-zero. call judge (writes_evaluated no): the
+    judge's checked task result at run_store_key in the run store, found
+    through the agent_result row named call_name; the row is never written.
 
     retries=2 is two passes, one retry (design I7): the retry reads the row
     first, so a write that landed is never repeated.
@@ -49,7 +51,7 @@ def run(stackargs):
 
     # Which attempts[n] sub-entry the evaluation reads (design J).
     stack.parse.add_required(key="call",
-                             choices=["work", "review"],
+                             choices=["work", "review", "judge"],
                              types="str")
 
     # yes: this order is the attempt's last order and writes evaluated.
@@ -63,10 +65,19 @@ def run(stackargs):
     stack.parse.add_optional(key="acceptance_schema",
                              types="str")
 
+    # A judge: its submit order's agent_result row name, and the run store
+    # path its verdict is written at, a JSON list whose attempt is an int.
+    stack.parse.add_optional(key="call_name",
+                             types="str")
+
+    stack.parse.add_optional(key="run_store_key",
+                             types="str")
+
     stack.init_variables()
 
-    if stack.call == "review" and stack.writes_evaluated == "yes":
-        raise ValueError("a review call never writes evaluated: the ask order after it does (writes_evaluated no)")
+    if stack.call != "work" and stack.writes_evaluated == "yes":
+        raise ValueError(f"a {stack.call} call never writes evaluated: the ask order after it does "
+                         "(writes_evaluated no)")
 
     overide_values = {
         "call": stack.call,
@@ -74,6 +85,10 @@ def run(stackargs):
     }
     if stack.get_attr("acceptance_schema"):
         overide_values["acceptance_schema"] = stack.acceptance_schema
+    if stack.call == "judge":
+        if not stack.get_attr("call_name") or not stack.get_attr("run_store_key"):
+            raise ValueError("a judge's evaluation needs call_name and run_store_key")
+        overide_values.update(call_name=stack.call_name, run_store_key=stack.run_store_key)
 
     stack.add_jiffy_cli(order_type="agent-evaluate::api",
                         role="agent/evaluate",

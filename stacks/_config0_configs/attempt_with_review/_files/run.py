@@ -63,6 +63,15 @@ def run(stackargs):
 
     With no review model named the attempt is the work call and the ask
     order, three orders of work; with one, five (design J1).
+
+    With judges (the ai-judging-loop design), the review is replaced by:
+
+    2a. one agent_call with call judge per judge, under one parallel
+        anchor, so they run together; each judge's evaluation order writes
+        its verdict to the run store;
+    2b. the wait row, over every earlier row of this attempt;
+    2c. the final judge, agent_call with call review and final_judge_task,
+        which reads the verdicts when its body runs after the wait row.
     """
 
     stack = newStack(stackargs)
@@ -159,6 +168,15 @@ def run(stackargs):
                              default=28800,
                              types="int")
 
+    # The author's judges, a JSON list of {"area", "task"} objects with an
+    # optional "task_schema" object; ai_task checks it. Unset: no judges.
+    stack.parse.add_optional(key="judges",
+                             types="str")
+
+    # The final judge's prompt, the author's; it sets the pass rules.
+    stack.parse.add_optional(key="final_judge_task",
+                             types="str")
+
     stack.add_substack("config0-hub:::aws::agent_call")
     stack.add_substack("config0-hub:::aws::agent_ask")
 
@@ -176,6 +194,10 @@ def run(stackargs):
                                        "call_name": f"{stack.task_name}-{stack.attempt}"},
                             human_description=f"Work of attempt {stack.attempt}")
 
+    judges = json.loads(stack.judges) if stack.get_attr("judges") else []
+    if judges and not (stack.get_attr("review_key_set_name") and stack.get_attr("final_judge_task")):
+        raise ValueError("judges need review_key_set_name and final_judge_task: the final judge decides the attempt")
+
     reviewed = bool(stack.get_attr("review_key_set_name"))
     if reviewed:
         review = {key: stack.get_attr(key) for key in SHARED_ARGUMENTS if stack.get_attr(key) is not None}
@@ -184,12 +206,34 @@ def run(stackargs):
                       task_schema=stack.get_attr("review_task_schema") or json.dumps(REVIEW_TASK_SCHEMA))
         if stack.get_attr("review_model"):
             review["model"] = stack.review_model
+
+    if judges:
+        # The judges wait for the anchor alone, so they start together. The
+        # anchor and the wait row are this attempt's orders too.
+        stack.set_parallel(attempt_group_id=stack.attempt_group_id, attempt=stack.attempt)
+        for judge in judges:
+            stack.agent_call.insert(display=True,
+                                    arguments={**review, **attempt,
+                                               "task_schema": json.dumps(judge.get("task_schema", REVIEW_TASK_SCHEMA)),
+                                               "call": "judge",
+                                               "writes_evaluated": "no",
+                                               "call_name": f"{stack.task_name}-{stack.attempt}-judge-{judge['area']}",
+                                               "task": judge["task"],
+                                               "task_name": stack.task_name,
+                                               "area": judge["area"]},
+                                    human_description=f"Judge {judge['area']} of attempt {stack.attempt}")
+        # The wait row: the final judge runs after every judge's evaluation order.
+        stack.unset_parallel()
+        review.update(task=stack.final_judge_task, task_name=stack.task_name,
+                      judge_areas=json.dumps([judge["area"] for judge in judges]))
+
+    if reviewed:
         stack.agent_call.insert(display=True,
                                 arguments={**review, **attempt,
                                            "call": "review",
                                            "writes_evaluated": "no",
                                            "call_name": f"{stack.task_name}-{stack.attempt}-review"},
-                                human_description=f"Review of attempt {stack.attempt}")
+                                human_description=f"{'Final judge' if judges else 'Review'} of attempt {stack.attempt}")
 
     ask = {**attempt, "interactive": stack.interactive, "answer_wait_seconds": stack.answer_wait_seconds}
     if reviewed:

@@ -27,6 +27,7 @@ TASK_ARGUMENTS = (
     "max_turns", "max_budget_usd", "artifact_prefix", "phase2complete_timeout",
     "review_adapter", "review_model", "review_key_set_name", "review_task_schema",
     "threshold", "interactive", "answer_wait_seconds",
+    "judges", "final_judge_task",
 )
 
 
@@ -45,6 +46,43 @@ def _per_run_hostname(run_id):
 
 # What a review call's task result must carry (design J2).
 REVIEW_RESULT_KEYS = ("score", "findings")
+
+
+# Stacks share no code: JUDGE_KEYS, JUDGE_OPTIONAL_KEYS and _check_judges mirror
+# ai_task/_files/run.py, so the per-run server is never created for judges
+# ai_task refuses. Change both together. One judge: the keys it must carry and the one it may.
+JUDGE_KEYS = {"area", "task"}
+JUDGE_OPTIONAL_KEYS = {"task_schema"}
+
+
+def _check_judges(stack):
+    """The judges list: one object per judge, each area unique; and the final judge that decides."""
+    if not stack.get_attr("judges"):
+        if stack.get_attr("final_judge_task"):
+            raise ValueError("final_judge_task without judges: the final judge reads the judges' verdicts")
+        return
+    judges = json.loads(stack.judges)
+    if not isinstance(judges, list) or not judges:
+        raise ValueError("judges must be a non-empty JSON list of judge objects")
+    areas = []
+    for judge in judges:
+        if not isinstance(judge, dict):
+            raise ValueError(f"each judge must be a JSON object: {judge!r}")
+        missing = JUDGE_KEYS - judge.keys()
+        unknown = judge.keys() - JUDGE_KEYS - JUDGE_OPTIONAL_KEYS
+        if missing or unknown:
+            raise ValueError(f"judge {judge.get('area')!r}: missing {sorted(missing)}, unknown {sorted(unknown)}")
+        if not all(isinstance(judge[key], str) and judge[key] for key in JUDGE_KEYS):
+            raise ValueError(f"judge {judge.get('area')!r}: area and task must be non-empty strings")
+        if "task_schema" in judge:
+            if not isinstance(judge["task_schema"], dict):
+                raise ValueError(f"judge {judge['area']!r}: task_schema must be a JSON object, a JSON Schema")
+            validator_for(judge["task_schema"]).check_schema(judge["task_schema"])
+        areas.append(judge["area"])
+    if len(set(areas)) != len(areas):
+        raise ValueError(f"judge areas must be unique in the task: {areas}")
+    if not stack.get_attr("review_key_set_name") or not stack.get_attr("final_judge_task"):
+        raise ValueError("judges need review_key_set_name and final_judge_task: the final judge decides the attempt")
 
 
 def _check_calls(stack):
@@ -81,6 +119,7 @@ def _check_calls(stack):
         raise ValueError(f"threshold must be a score from 0 to 10, got {stack.threshold}")
     if stack.answer_wait_seconds <= 0:
         raise ValueError(f"answer_wait_seconds must be positive, got {stack.answer_wait_seconds}")
+    _check_judges(stack)
 
 
 def run(stackargs):
@@ -218,6 +257,15 @@ def run(stackargs):
     stack.parse.add_optional(key="answer_wait_seconds",
                              default=28800,
                              types="int")
+
+    # The author's judges, a JSON list of {"area", "task"} objects with an
+    # optional "task_schema" object; ai_task checks it. Unset: no judges.
+    stack.parse.add_optional(key="judges",
+                             types="str")
+
+    # The final judge's prompt, required with judges; it sets the pass rules.
+    stack.parse.add_optional(key="final_judge_task",
+                             types="str")
 
     # The run clock of an ai project that runs this stack, at most 86400 s.
     # The default is the cap: the 8 h answer wait alone exceeds a smaller one.

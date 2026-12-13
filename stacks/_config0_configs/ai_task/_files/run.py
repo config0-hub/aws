@@ -27,7 +27,12 @@ ATTEMPT_ARGUMENTS = (
     "artifact_prefix", "phase2complete_timeout",
     "review_adapter", "review_model", "review_key_set_name", "review_task_schema",
     "threshold", "interactive", "answer_wait_seconds",
+    "judges", "final_judge_task",
 )
+
+# One judge: the keys it must carry and the one it may.
+JUDGE_KEYS = {"area", "task"}
+JUDGE_OPTIONAL_KEYS = {"task_schema"}
 
 
 # The model key sets each adapter takes, named for the tool's variable: the
@@ -39,6 +44,36 @@ ADAPTER_KEY_SETS = {
 
 # What a review call's task result must carry (design J2).
 REVIEW_RESULT_KEYS = ("score", "findings")
+
+
+def _check_judges(stack):
+    """The judges list: one object per judge, each area unique; and the final judge that decides."""
+    if not stack.get_attr("judges"):
+        if stack.get_attr("final_judge_task"):
+            raise ValueError("final_judge_task without judges: the final judge reads the judges' verdicts")
+        return
+    judges = json.loads(stack.judges)
+    if not isinstance(judges, list) or not judges:
+        raise ValueError("judges must be a non-empty JSON list of judge objects")
+    areas = []
+    for judge in judges:
+        if not isinstance(judge, dict):
+            raise ValueError(f"each judge must be a JSON object: {judge!r}")
+        missing = JUDGE_KEYS - judge.keys()
+        unknown = judge.keys() - JUDGE_KEYS - JUDGE_OPTIONAL_KEYS
+        if missing or unknown:
+            raise ValueError(f"judge {judge.get('area')!r}: missing {sorted(missing)}, unknown {sorted(unknown)}")
+        if not all(isinstance(judge[key], str) and judge[key] for key in JUDGE_KEYS):
+            raise ValueError(f"judge {judge.get('area')!r}: area and task must be non-empty strings")
+        if "task_schema" in judge:
+            if not isinstance(judge["task_schema"], dict):
+                raise ValueError(f"judge {judge['area']!r}: task_schema must be a JSON object, a JSON Schema")
+            validator_for(judge["task_schema"]).check_schema(judge["task_schema"])
+        areas.append(judge["area"])
+    if len(set(areas)) != len(areas):
+        raise ValueError(f"judge areas must be unique in the task: {areas}")
+    if not stack.get_attr("review_key_set_name") or not stack.get_attr("final_judge_task"):
+        raise ValueError("judges need review_key_set_name and final_judge_task: the final judge decides the attempt")
 
 
 def _check_calls(stack):
@@ -75,6 +110,7 @@ def _check_calls(stack):
         raise ValueError(f"threshold must be a score from 0 to 10, got {stack.threshold}")
     if stack.answer_wait_seconds <= 0:
         raise ValueError(f"answer_wait_seconds must be positive, got {stack.answer_wait_seconds}")
+    _check_judges(stack)
 
 
 def run(stackargs):
@@ -94,13 +130,21 @@ def run(stackargs):
        attempt insert and its subtree; its description is the selector:::
        on the row named by result_selector, resolved when it fires.
 
+    With judges, each attempt runs the author's judges side by side under
+    one parallel anchor after the work, then a wait row, then the final
+    judge (a review call with final_judge_task) in place of the review.
+    Each judge reviews with the review model and key.
+
     Rows per attempt: eleven with no review model named, seventeen with
     one, thirteen when failed work makes the review run empty (design J1).
 
     Author warning: answer_wait_seconds defaults to 8 h. For each attempt,
     the work's and the review's phase2complete_timeout, two evaluation
-    passes of at most 600 s, answer_wait_seconds when interactive is yes,
-    and the ask order's two passes; max_attempts times that, plus every
+    passes of at most 600 s, with judges each judge's phase2complete_timeout
+    and one more evaluation pass per judge (count every judge: side by side
+    they can still queue on one server), answer_wait_seconds when
+    interactive is yes, and the ask order's two passes; max_attempts times
+    that, plus every
     later order, must fit inside the job's archive.timeout and run_timeout
     (at most 86400 s). No clock is ever extended; a longer value is the
     author's mistake.
@@ -210,6 +254,17 @@ def run(stackargs):
     stack.parse.add_optional(key="answer_wait_seconds",
                              default=28800,
                              types="int")
+
+    # The author's judges: a JSON list of {"area": ..., "task": ...} objects,
+    # each with an optional "task_schema" object (default: an integer score
+    # 0 to 10 and findings). Each judge runs with the review model and key.
+    stack.parse.add_optional(key="judges",
+                             types="str")
+
+    # The final judge's prompt, required with judges. The judges' verdicts
+    # for the attempt are added to it; it sets the pass rules.
+    stack.parse.add_optional(key="final_judge_task",
+                             types="str")
 
     # The run clock of an ai project that runs this stack, at most 86400 s.
     # The default is the cap: the 8 h answer wait alone exceeds a smaller one.
