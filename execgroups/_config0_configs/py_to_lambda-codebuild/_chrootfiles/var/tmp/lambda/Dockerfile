@@ -4,12 +4,12 @@
 # zip to S3 for the aws_lambda stack. Two stages: install the execgroup's
 # pinned requirements into site-packages, then lay the handler source
 # (src.tar.gz) over them and zip the result.
-ARG python_release=3.11
-ARG python_version=3.11
+ARG python_release=3.15
+ARG python_version=3.15
 
 FROM public.ecr.aws/docker/library/python:${python_version} AS build
 
-ARG python_release=3.11
+ARG python_release=3.15
 ARG share_dir=/var/tmp/share
 
 ENV PYTHON_RELEASE=$python_release
@@ -36,7 +36,7 @@ RUN /bin/bash -c "source $SHARE_DIR/venv/bin/activate && \
 RUN mv $SHARE_DIR/venv/lib/python${PYTHON_RELEASE}/site-packages $SHARE_DIR/app
 
 # the packaging container: the zip is copied out of it by docker-to-lambda.sh
-FROM public.ecr.aws/docker/library/alpine:3.18.4
+FROM public.ecr.aws/docker/library/alpine:3.25.0
 
 ARG pkg_name=PleaseSetPkgName
 ARG share_dir=/var/tmp/share

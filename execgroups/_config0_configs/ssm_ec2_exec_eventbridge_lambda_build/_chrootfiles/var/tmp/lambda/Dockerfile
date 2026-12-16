@@ -10,12 +10,12 @@
 # handler.handler.
 #
 # Build args:
-#   python_version - runtime image tag (default 3.12, matches the aws_lambda_function runtime)
+#   python_version - runtime image tag (default 3.15, matches the aws_lambda_function runtime)
 #   pkg_name       - output zip basename (<pkg_name>.zip)
 #   src_dir        - handler source dir, relative to the build context (lambdas/)
 # ---------------------------------------------------------------------------
 
-ARG python_version=3.12
+ARG python_version=3.15
 
 FROM public.ecr.aws/docker/library/python:${python_version} AS build
 
@@ -46,7 +46,7 @@ RUN cd $BUILD_DIR/package && \
 
 # Export stage: a minimal image whose only job is to hold the zip at a fixed
 # path for `docker cp` (standalone) — the codebuild flow also cp's from here.
-FROM public.ecr.aws/docker/library/alpine:3.20 AS export
+FROM public.ecr.aws/docker/library/alpine:3.25 AS export
 
 ARG pkg_name=PleaseSetPkgName
 ARG build_dir=/build

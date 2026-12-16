@@ -35,7 +35,7 @@ def run(stackargs):
                              types="str")
 
     stack.parse.add_optional(key="runtime",
-                             default="python3.11",
+                             default="python3.15",
                              tags="tfvar,db",
                              types="str")
 

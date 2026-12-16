@@ -16,7 +16,7 @@
 resource "aws_lambda_function" "starter" {
   function_name = local.starter_function_name
   role          = aws_iam_role.starter.arn
-  runtime       = "python3.12"
+  runtime       = "python3.15"
   handler       = "handler.handler"
   s3_bucket     = var.s3_bucket
   s3_key        = var.s3_key_starter
@@ -40,7 +40,7 @@ resource "aws_lambda_function" "starter" {
 resource "aws_lambda_function" "callback" {
   function_name = local.callback_function_name
   role          = aws_iam_role.callback.arn
-  runtime       = "python3.12"
+  runtime       = "python3.15"
   handler       = "handler.handler"
   s3_bucket     = var.s3_bucket
   s3_key        = var.s3_key_callback
@@ -62,7 +62,7 @@ resource "aws_lambda_function" "callback" {
 resource "aws_lambda_function" "fallback" {
   function_name = local.fallback_function_name
   role          = aws_iam_role.fallback.arn
-  runtime       = "python3.12"
+  runtime       = "python3.15"
   handler       = "handler.handler"
   s3_bucket     = var.s3_bucket
   s3_key        = var.s3_key_fallback

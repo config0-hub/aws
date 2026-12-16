@@ -346,7 +346,7 @@ def run(stackargs):
     # values: BUILD_GENERAL1_SMALL|MEDIUM|LARGE|XLARGE|2XLARGE); no default,
     # the engine's own project default applies when unset.
     stack.parse.add_optional(key="compute_type", types="str")
-    stack.parse.add_optional(key="tofu_version", types="str", default="1.12.6")
+    stack.parse.add_optional(key="tofu_version", types="str", default="1.13.11")
     stack.parse.add_optional(key="cloud_tags_hash", default='null')
     stack.parse.add_optional(key="share_dir", default="/var/tmp/share")
 

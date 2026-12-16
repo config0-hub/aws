@@ -112,8 +112,8 @@ class Main(newSchedStack):
         self.parse.add_optional(key="compute_type", types="str")
         # openci-tf needs tofu >= 1.10 (S3 native lock file); the engine image
         # pins an older one, so the tofu stages install this release themselves.
-        # Default = what openci-tf's own docker/Dockerfile.test pins.
-        self.parse.add_optional(key="tofu_version", types="str", default="1.12.6")
+        # Default = the newest OpenTofu release (openci-tf's Dockerfile.test pins 1.12.6).
+        self.parse.add_optional(key="tofu_version", types="str", default="1.13.11")
         self.parse.add_optional(key="cloud_tags_hash", default='null')
         self.parse.add_optional(key="share_dir", default="/var/tmp/share")
 

@@ -61,7 +61,7 @@ class Main(newSchedStack):
 
         # codebuild framing (aws-lambda-python-codebuild optionals)
         self.parse.add_optional(key="runtime",
-                                default="python3.12",
+                                default="python3.15",
                                 types="str")
 
         self.parse.add_optional(key="build_timeout",

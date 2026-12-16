@@ -51,7 +51,9 @@ set -euo pipefail
 
 CA_BUNDLE_URL="https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem"
 # The MongoDB apt repository the mongodb repo's ubuntu_vendor_setup uses.
-MONGODB_REPO_VERSION="8.0"
+MONGODB_REPO_VERSION="9.0"
+# From 9.0 on, MongoDB names its signing key by the major version alone.
+MONGODB_KEY_VERSION="${MONGODB_REPO_VERSION%%.*}"
 
 fail() {
     echo "docdb-access-user: $*" >&2
@@ -106,11 +108,11 @@ esac
 install_mongosh() {
     command -v mongosh >/dev/null && return 0
     command -v apt-get >/dev/null || fail "mongosh is missing and this host has no apt-get to install it"
-    local keyring="/usr/share/keyrings/mongodb-server-$MONGODB_REPO_VERSION.gpg"
+    local keyring="/usr/share/keyrings/mongodb-server-$MONGODB_KEY_VERSION.gpg"
     local codename
     codename="$(sed -n 's/^VERSION_CODENAME=//p' /etc/os-release)"
     [[ -n "$codename" ]] || fail "no VERSION_CODENAME in /etc/os-release"
-    curl -fsSL "https://www.mongodb.org/static/pgp/server-$MONGODB_REPO_VERSION.asc" | gpg --dearmor > "$keyring"
+    curl -fsSL "https://www.mongodb.org/static/pgp/server-$MONGODB_KEY_VERSION.asc" | gpg --dearmor > "$keyring"
     chmod 0644 "$keyring"
     echo "deb [ arch=amd64,arm64 signed-by=$keyring ] https://repo.mongodb.org/apt/ubuntu $codename/mongodb-org/$MONGODB_REPO_VERSION multiverse" \
         > "/etc/apt/sources.list.d/mongodb-org-$MONGODB_REPO_VERSION.list"

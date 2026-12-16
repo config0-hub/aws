@@ -44,7 +44,7 @@ Two module behaviours are pinned down here on purpose:
 `required_version >= 1.3` and `hashicorp/aws >= 5.0` are the module's floors. No lock
 file ships with this execgroup: `tofu init` resolves the provider at run time. The
 2026-10-16 rule allows any Terraform or OpenTofu version from 1.10 (the S3 state lock needs it, CON-75).
-The `aws_codebuild` stack names `tofu:1.11.14`.
+The `aws_codebuild` stack names `tofu:1.13.11`.
 
 Validated 2026-10-17 with `tofu 1.11.14` and `terraform 1.11.4`, each
 `init -backend=false` then `validate`.
@@ -59,7 +59,7 @@ Validated 2026-10-17 with `tofu 1.11.14` and `terraform 1.11.4`, each
 | buildspec_hash | The inline buildspec, base64-encoded | string | n/a | yes |
 | s3_bucket | Bucket for the S3 build logs (`<bucket>/codebuild/logs`) | string | n/a | yes |
 | s3_bucket_output | Bucket the build writes its output to (role policy only) | string | n/a | yes |
-| build_image | Build image | string | "aws/codebuild/standard:5.0" | no |
+| build_image | Build image | string | "aws/codebuild/standard:8.0" | no |
 | image_type | Environment type | string | "LINUX_CONTAINER" | no |
 | compute_type | Compute size | string | "BUILD_GENERAL1_SMALL" | no |
 | privileged_mode | Docker-in-Docker | bool | true | no |

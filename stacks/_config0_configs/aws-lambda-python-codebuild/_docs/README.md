@@ -19,7 +19,7 @@ This stack creates an AWS Lambda function using AWS CodeBuild to package your Py
 | Name | Description | Default |
 |------|-------------|---------|
 | handler | Lambda function handler | app.handler |
-| runtime | Configuration for runtime | python3.8 |
+| runtime | Configuration for runtime | python3.15 |
 | memory_size | Configuration for memory size | 256 |
 | lambda_timeout | Lambda function timeout (seconds) | 900 |
 | lambda_layers | Lambda function layers | &nbsp; |

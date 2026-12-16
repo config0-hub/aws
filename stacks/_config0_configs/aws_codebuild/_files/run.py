@@ -202,7 +202,7 @@ def run(stackargs):
                              types="str")
 
     stack.parse.add_optional(key="build_image",
-                             default='aws/codebuild/standard:5.0',
+                             default='aws/codebuild/standard:8.0',
                              tags="tfvar,db",
                              types="str")
 
@@ -318,13 +318,13 @@ def run(stackargs):
 
     # use the terraform constructor
     # the codebuild execgroup's module (cloudposse/codebuild/aws 2.0.2) needs
-    # OpenTofu >= 1.3; 1.11.14 is the newest 1.11 release.
+    # OpenTofu >= 1.3; 1.13.11 is the newest OpenTofu release.
     tf = TFConstructor(stack=stack,
                        provider="aws",
                        execgroup_name=stack.tf_execgroup.name,
                        resource_name=stack.codebuild_name,
                        resource_type="aws_codebuild",
-                       tf_runtime="tofu:1.11.14")
+                       tf_runtime="tofu:1.13.11")
 
     tf.include(values={
         "aws_default_region": stack.aws_default_region,

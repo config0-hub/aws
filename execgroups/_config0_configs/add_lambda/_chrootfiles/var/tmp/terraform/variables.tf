@@ -40,7 +40,7 @@ variable "handler" {
 variable "runtime" {
   description = "Lambda runtime environment"
   type        = string
-  default     = "python3.11"
+  default     = "python3.15"
 }
 
 variable "lambda_layers" {

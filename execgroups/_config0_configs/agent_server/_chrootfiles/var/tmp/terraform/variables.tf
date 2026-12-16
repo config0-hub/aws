@@ -114,7 +114,7 @@ variable "max_concurrent" {
 variable "claude_version" {
   description = "The Claude Code release npm installs (@anthropic-ai/claude-code); the daemon needs 2.1.277 or later"
   type        = string
-  default     = "2.1.316"
+  default     = "2.1.332"
 }
 
 variable "pi_package" {

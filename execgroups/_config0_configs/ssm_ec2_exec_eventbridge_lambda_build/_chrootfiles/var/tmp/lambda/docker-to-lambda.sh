@@ -19,7 +19,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TOOL_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-export PYTHON_VERSION=${PYTHON_VERSION:=3.12}
+export PYTHON_VERSION=${PYTHON_VERSION:=3.15}
 export OUT_DIR=${OUT_DIR:=$TOOL_DIR/build}
 export DOCKERFILE_LAMBDA=${DOCKERFILE_LAMBDA:=$SCRIPT_DIR/Dockerfile}
 # UPLOAD_TO_S3 (renamed from CODEBUILD_ENV): the config0 CodeBuild submitter

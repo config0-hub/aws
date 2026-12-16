@@ -7,7 +7,7 @@ variable "aws_default_region" {
 variable "build_image" {
   description = "The Docker image to use for the CodeBuild project"
   type        = string
-  default     = "aws/codebuild/standard:5.0"
+  default     = "aws/codebuild/standard:8.0"
 }
 
 variable "image_type" {

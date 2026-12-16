@@ -19,7 +19,7 @@ This stack creates and configures an AWS CodeBuild project with customizable env
 | Name | Description | Default |
 |------|-------------|---------|
 | image_type | Configuration for image type | LINUX_CONTAINER |
-| build_image | Configuration for build image | aws/codebuild/standard:5.0 |
+| build_image | Configuration for build image | aws/codebuild/standard:8.0 |
 | build_timeout | Configuration for build timeout | 444 |
 | compute_type | Configuration for compute type | BUILD_GENERAL1_SMALL |
 | privileged_mode | Configuration for privileged mode (choices: true, false) | true |

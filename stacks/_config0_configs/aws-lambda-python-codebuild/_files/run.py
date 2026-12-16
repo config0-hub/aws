@@ -34,7 +34,7 @@ def run(stackargs):
                              default="app.handler")
 
     stack.parse.add_optional(key="runtime",
-                             default="python3.8")
+                             default="python3.15")
 
     stack.parse.add_optional(key="memory_size",
                              default="256")

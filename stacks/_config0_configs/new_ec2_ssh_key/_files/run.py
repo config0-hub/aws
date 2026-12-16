@@ -52,7 +52,7 @@ def run(stackargs):
     tf = TFConstructor(stack=stack,
                        provider="aws",
                        execgroup_name=stack.tf_execgroup.name,
-                       tf_runtime="tofu:1.11.14",
+                       tf_runtime="tofu:1.13.11",
                        resource_name=stack.key_name,
                        resource_type="ssh_key_pair")
     tf.include(keys=["key_name", "key_pair_id", "public_key", "private_key_ssm_path"])
