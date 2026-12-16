@@ -177,6 +177,9 @@ def run(stackargs):
     stack.parse.add_optional(key="review_model",
                              types="str")
 
+    stack.parse.add_optional(key="review_max_budget_usd",
+                             types="float")
+
     stack.parse.add_optional(key="review_key_set_name",
                              types="str")
 
@@ -214,7 +217,7 @@ def run(stackargs):
     stack.add_substack("config0-hub:::aws::agent_ask")
     # Declare each selectable check here so scan can pin its version.
     stack.add_substack("config0-hub:::aws::check_attempt_change")
-    stack.add_substack("config0-hub:::aws::forth_check")
+    stack.add_substack("config0-hub:::aws::zeeter_check")
     stack.add_substack("config0-hub:::aws::check_codebuild")
 
     stack.init_variables()
@@ -246,6 +249,8 @@ def run(stackargs):
                       task_schema=stack.get_attr("review_task_schema") or json.dumps(REVIEW_TASK_SCHEMA))
         if stack.get_attr("review_model"):
             review["model"] = stack.review_model
+        if stack.get_attr("review_max_budget_usd") is not None:
+            review["max_budget_usd"] = stack.review_max_budget_usd
 
     if judges:
         if check_names:

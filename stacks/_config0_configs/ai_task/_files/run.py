@@ -25,7 +25,7 @@ ATTEMPT_ARGUMENTS = (
     "repository_url", "branch", "repository_credential_set_name",
     "max_turns", "max_budget_usd", "hostname", "server_labels", "server_id",
     "artifact_prefix", "phase2complete_timeout",
-    "review_adapter", "review_model", "review_key_set_name", "review_task_schema",
+    "review_adapter", "review_model", "review_key_set_name", "review_task_schema", "review_max_budget_usd",
     "threshold", "interactive", "answer_wait_seconds",
     "checks", "judges", "final_judge_task",
 )
@@ -233,6 +233,10 @@ def run(stackargs):
 
     stack.parse.add_optional(key="review_model",
                              types="str")
+
+    # A separate per-call cap for the judges, including the final judge.
+    stack.parse.add_optional(key="review_max_budget_usd",
+                             types="float")
 
     stack.parse.add_optional(key="review_key_set_name",
                              types="str")

@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""Record the tester's observations. Never install, import or start the app here."""
+
+import json
+from os import environ as env
+
+
+def score(expected: str, workflows: dict, call: dict, report: dict | None) -> dict:
+    head = call.get("commit")
+    result = {"head": head, "log_ref": call.get("log_ref")}
+    total = len(workflows)
+
+    def unverified(reason: str) -> dict:
+        return {**result, "status": "unverified", "summary": reason, "first_error": reason}
+
+    if not head or not expected or head != expected:
+        return unverified(f"Tester head {head} does not verify work head {expected or None}.")
+    if call["status"] != "succeeded" or not report:
+        return unverified("No completed browser test report. See the tester log.")
+    if report["status"] == "unverified":
+        return unverified(report["reason"] or "Tester could not complete the workflows.")
+    if report["status"] == "failed" and report["reason"] and not report["workflows"]:
+        return {**result, "status": "failed", "summary": f"0/{total}: {report['reason']}",
+                "first_error": report["reason"], "failed_cases": list(workflows),
+                "passed_count": 0, "total_count": total}
+
+    rows = report["workflows"]
+    if report["status"] != "tested" or [row["name"] for row in rows] != list(workflows):
+        return unverified("Tester did not report each workflow in order.")
+    errors = {}
+    for row in rows:
+        name, step = row["name"], row["step"]
+        if step > workflows[name] or not row["observed"].strip():
+            return unverified(f"Invalid step or missing observation for {name}.")
+        if step:
+            errors[name] = f"{name}, step {step}: {row['observed']}"
+    passed = total - len(errors)
+    return {**result, "status": "failed" if errors else "passed",
+            "summary": "\n".join([f"{passed}/{total} workflows passed.", *errors.values()]),
+            "first_error": next(iter(errors.values()), None), "failed_cases": list(errors),
+            "passed_count": passed, "total_count": total}
+
+
+def read_report(call: dict) -> dict | None:
+    import boto3
+    from config0_aws.s3 import strip_s3_uri
+
+    if call.get("status") != "succeeded" or not call.get("result_ref"):
+        return None
+    bucket, key = strip_s3_uri(call["result_ref"])
+    s3 = boto3.client("s3", region_name=env["AWS_DEFAULT_REGION"],
+                      aws_access_key_id=env["CONFIG0_TARGET_AWS_ACCESS_KEY_ID"],
+                      aws_secret_access_key=env["CONFIG0_TARGET_AWS_SECRET_ACCESS_KEY"],
+                      aws_session_token=env["CONFIG0_TARGET_AWS_SESSION_TOKEN"])
+    try:
+        obj = s3.get_object(Bucket=bucket, Key=key)
+    except s3.exceptions.NoSuchKey:
+        return None
+    envelope = json.loads(obj["Body"].read())
+    if envelope["trigger_id"] != call["trigger_id"] or envelope["recorded"]["commit"] != call["commit"]:
+        return None
+    # The receiver validated this output against the tester's task schema.
+    return json.loads(envelope["steps"][0]["output"])
+
+
+def main() -> None:
+    from config0_qhost_client import QHostClient
+    from config0_stack_runtime.run_store import write_entry
+
+    run = env["RUN_ID"]
+    client = QHostClient.from_run_token(env["QHOST_URL"], env["QHOST_JWT_TOKEN"])
+    rows = client.list_resources(client.owner_id, resource_type="agent_result", name=env["AI_TESTER"],
+                                 match={"run_id": run})
+    call = rows[0]["data"] if len(rows) == 1 else {}
+    result = score(env["AI_HEAD"], json.loads(env["AI_WORKFLOWS"]), call, read_report(call))
+    write_entry(run, json.loads(env["AI_CHECK_PATH"]), result, env=env)
+
+
+if __name__ == "__main__":
+    main()
