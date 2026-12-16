@@ -1,0 +1,2 @@
+scripts:
+- config0-hub:::aws::cloudformation-wrapper
