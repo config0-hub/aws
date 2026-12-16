@@ -82,6 +82,42 @@ def _check_call(stack):
     return task_schema
 
 
+def _check_results(stack, names, entry):
+    """A result is evidence only for the head the work actually left."""
+    results = stack.run_store.get(["checks", stack.task_name, entry["attempt"]]) or {}
+    head = ((entry.get("work") or {}).get("diff_range") or {}).get("head")
+    for name in names:
+        if name not in results:
+            results[name] = {"status": "unverified", "head": None, "summary": "No check result recorded.",
+                             "first_error": None, "log_ref": None}
+    for name, result in results.items():
+        if result["status"] != "unverified" and (not head or result.get("head") != head):
+            results[name] = {**result, "status": "unverified",
+                             "summary": f"Check head {result.get('head')} does not verify work head {head}."}
+    return results
+
+
+def _checked_task(stack, group):
+    """Only the final judge compares this attempt with the earlier evidence."""
+    names = json.loads(stack.check_names)
+    entries = {entry["attempt"]: entry for entry in group["attempts"]}
+    checks = _check_results(stack, names, entries[stack.attempt])
+    task = f"{stack.task}\n\nCheck results for this attempt, by name:\n{json.dumps(checks, sort_keys=True)}"
+    if stack.call == "review" and stack.attempt > 1:
+        history = {}
+        for number, entry in entries.items():
+            if number >= stack.attempt:
+                continue
+            review = entry.get("review") or {}
+            history[number] = {
+                "checks": _check_results(stack, names, entry),
+                "verdicts": stack.run_store.get(["ai-eval", stack.task_name, number]) or {},
+                "review": {key: review[key] for key in REVIEW_RESULT_KEYS if key in review},
+            }
+        task += f"\n\nEarlier attempts, by number:\n{json.dumps(history, sort_keys=True)}"
+    return task
+
+
 def run(stackargs):
     """Layer 1, the agent call (provisional, design J): one call's submit order, then its evaluation.
 
@@ -101,7 +137,7 @@ def run(stackargs):
 
     call judge (an author's judge): like a review, it runs only after
     succeeded work and emits nothing after failed work. Its submit order
-    runs the author's task as written, and its evaluation order writes the
+    runs the author's task with any named checks, and its evaluation order writes the
     checked result to the run store at ai-eval / task_name / attempt / area.
 
     The final judge is call review with the author's task. Its body reads
@@ -140,7 +176,7 @@ def run(stackargs):
     stack.parse.add_required(key="call_name",
                              types="str")
 
-    # A judge's and the final judge's prompt, the author's, sent as written.
+    # A judge's and the final judge's prompt, before the run store evidence.
     stack.parse.add_optional(key="task",
                              types="str")
 
@@ -149,6 +185,10 @@ def run(stackargs):
                              types="str")
 
     stack.parse.add_optional(key="area",
+                             types="str")
+
+    # Read these results only here, after the check stacks have run.
+    stack.parse.add_optional(key="check_names",
                              types="str")
 
     # The final judge's declared judge areas, a JSON list: its verdicts must
@@ -250,9 +290,9 @@ def run(stackargs):
 
     overide_values = {key: stack.get_attr(key) for key in SUBMIT_KEYS if stack.get_attr(key) is not None}
     overide_values["task_schema"] = task_schema
-    if stack.call == "judge":
-        overide_values["task"] = stack.task
-    elif stack.get_attr("task"):
+    if stack.get_attr("task"):
+        overide_values["task"] = _checked_task(stack, group) if stack.get_attr("check_names") else stack.task
+    if stack.call == "review" and stack.get_attr("task"):
         # The final judge: this attempt's verdicts, keyed by area, after the author's prompt.
         verdicts = stack.run_store.get_ai(stack.task_name) or {}
         areas = json.loads(stack.judge_areas)
@@ -262,8 +302,8 @@ def run(stackargs):
                 f"{sorted(verdicts)} in the run store, not for the judges {sorted(areas)}; each judge's "
                 "evaluation order writes one before the final judge runs"
             )
-        overide_values["task"] = (f"{stack.task}\n\nThe judges' verdicts for this attempt, by area:\n"
-                                  f"{json.dumps(verdicts, indent=2, sort_keys=True)}")
+        overide_values["task"] += ("\n\nThe judges' verdicts for this attempt, by area:\n"
+                                   f"{json.dumps(verdicts, indent=2, sort_keys=True)}")
     if stack.get_attr("server_labels"):
         server_labels = json.loads(stack.server_labels)
         if not isinstance(server_labels, dict):

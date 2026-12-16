@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Stage a CodeBuild artifact, or collect the result of the SSM order that ran it."""
+
+from io import BytesIO
+import json
+from os import environ as env
+from zipfile import ZipFile
+
+import boto3
+
+from config0_execgroup_runtime.workspace import workspace_s3_key
+from config0_orders import generate_queue_id
+from config0_qhost_client import QHostClient
+from config0_stack_runtime.run_store import write_entry
+
+
+def stage() -> None:
+    target = boto3.client("s3", region_name=env["AWS_DEFAULT_REGION"],
+                          aws_access_key_id=env["CONFIG0_TARGET_AWS_ACCESS_KEY_ID"],
+                          aws_secret_access_key=env["CONFIG0_TARGET_AWS_SECRET_ACCESS_KEY"],
+                          aws_session_token=env["CONFIG0_TARGET_AWS_SESSION_TOKEN"])
+    artifact = target.get_object(Bucket=env["AI_STAGE_BUCKET"], Key=f"{env['AI_HEAD']}/app.pyz")
+    archive = BytesIO()
+    with ZipFile(archive, "w") as workspace:
+        workspace.writestr("app.pyz", artifact["Body"].read())
+    # The workspace lives in the hub account. The ambient session owns it.
+    key = workspace_s3_key(env["RUN_ID"], env["AI_WORKSPACE"])
+    boto3.client("s3").put_object(Bucket=env["TMP_BUCKET"], Key=key, Body=archive.getvalue())
+
+
+def collect() -> None:
+    # One group expands to child 1. The child's finalize pass prints the output.
+    child = generate_queue_id(parent_queue_id=env["AI_HOST_ORDER"], suffix=1)
+    run = env["RUN_ID"]
+    client = QHostClient.from_run_token(env["QHOST_URL"], env["QHOST_JWT_TOKEN"])
+    logs = client.list_order_logs(client.owner_id, run, child, actor_owner_id=None)
+    text = next((log["text"] for log in reversed(logs) if log["phase"] == "finalize"), "")
+    prefix = "CONFIG0_STORY_RESULT="
+    lines = [line.removeprefix(prefix) for line in text.splitlines() if line.startswith(prefix)]
+    result = {"status": "unverified", "head": None, "first_error": "No unique host result in the finalize log.",
+              "log_ref": f"{env['QHOST_URL'].rstrip('/')}/api/v1/orders/{run}/{child}/logs"}
+    expected = env["AI_EXPECTED"]
+    actual = None
+    if len(lines) == 1:
+        story = json.loads(lines[0])
+        actual = story["actual"]
+        result.update(head=story["head"], first_error=story["error"])
+        if story["head"] != env["AI_HEAD"]:
+            result["first_error"] = "The application is not the accepted build."
+        elif actual is not None:
+            result["status"] = "passed" if actual == expected and not story["error"] else "failed"
+            if actual != expected and not story["error"]:
+                result["first_error"] = "The response did not match the expected text."
+    result["summary"] = f"Expected {expected!r}, actual {actual!r}."
+    write_entry(run, json.loads(env["AI_CHECK_PATH"]), result, env=env)
+
+
+if __name__ == "__main__":
+    if "AI_STAGE_BUCKET" in env:
+        stage()
+    else:
+        collect()

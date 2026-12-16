@@ -27,7 +27,7 @@ TASK_ARGUMENTS = (
     "max_turns", "max_budget_usd", "artifact_prefix", "phase2complete_timeout",
     "review_adapter", "review_model", "review_key_set_name", "review_task_schema",
     "threshold", "interactive", "answer_wait_seconds",
-    "judges", "final_judge_task",
+    "checks", "judges", "final_judge_task",
 )
 
 
@@ -119,6 +119,9 @@ def _check_calls(stack):
         raise ValueError(f"threshold must be a score from 0 to 10, got {stack.threshold}")
     if stack.answer_wait_seconds <= 0:
         raise ValueError(f"answer_wait_seconds must be positive, got {stack.answer_wait_seconds}")
+    if (stack.get_attr("checks") and json.loads(stack.checks)
+            and not (stack.get_attr("judges") and json.loads(stack.judges))):
+        raise ValueError("checks require judges to read the results")
     _check_judges(stack)
 
 
@@ -257,6 +260,11 @@ def run(stackargs):
     stack.parse.add_optional(key="answer_wait_seconds",
                              default=28800,
                              types="int")
+
+    # The same JSON list of check stacks as ai_task.
+    # Each check's "stack" must be one that attempt_with_review declares with add_substack.
+    stack.parse.add_optional(key="checks",
+                             types="str")
 
     # The author's judges, a JSON list of {"area", "task"} objects with an
     # optional "task_schema" object; ai_task checks it. Unset: no judges.

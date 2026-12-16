@@ -45,11 +45,39 @@ REVIEW_TASK_SCHEMA = {
 }
 
 
+def _insert_checks(stack, attempt):
+    """Only declared substacks can be selected: scan locks each literal address."""
+    checks = json.loads(stack.checks)
+    if not isinstance(checks, list):
+        raise ValueError("checks must be a JSON list of check stacks")
+    children = {entry["asset"]: getattr(stack, label)
+                for label, entry in stack.get_substack_catalogue().items()
+                if label not in ("agent_call", "agent_ask")}
+    names = []
+    for check in checks:
+        if not isinstance(check, dict) or check.keys() - {"check_name", "stack", "arguments"}:
+            raise ValueError("each check takes check_name, stack and optional arguments")
+        name = check.get("check_name")
+        if not isinstance(name, str) or not name.strip() or name in names:
+            raise ValueError(f"check_name must be a unique non-empty string: {name!r}")
+        names.append(name)
+        child = check.get("stack")
+        if not isinstance(child, str) or child not in children:
+            raise ValueError(f"check {name!r}: {child!r} is not a declared check stack")
+        arguments = check.get("arguments", {})
+        if not isinstance(arguments, dict) or arguments.keys() & {*attempt, "task_name", "check_name"}:
+            raise ValueError(f"check {name!r}: arguments must be an object without attempt, task or check identity")
+        children[child].insert(display=True,
+                               arguments={**arguments, **attempt, "task_name": stack.task_name, "check_name": name},
+                               human_description=f"Check {name} of attempt {stack.attempt}")
+    return names
+
+
 def run(stackargs):
     """Layer 2, one attempt with review (provisional, design J): work, review, ask.
 
     The body runs when this stack's exec order fires, at the attempt's turn,
-    and inserts three substacks, each behind the previous one and its
+    and inserts substacks, each behind the previous one and its
     subtree:
 
     1. agent_call with call work, writes_evaluated no: the work's submit
@@ -64,6 +92,8 @@ def run(stackargs):
     With no review model named the attempt is the work call and the ask
     order, three orders of work; with one, five (design J1).
 
+    Each named check runs after work and before the parallel anchor. It
+    writes one result at checks / task_name / attempt / check_name.
     With judges (the ai-judging-loop design), the review is replaced by:
 
     2a. one agent_call with call judge per judge, under one parallel
@@ -168,6 +198,9 @@ def run(stackargs):
                              default=28800,
                              types="int")
 
+    stack.parse.add_optional(key="checks",
+                             types="str")
+
     # The author's judges, a JSON list of {"area", "task"} objects with an
     # optional "task_schema" object; ai_task checks it. Unset: no judges.
     stack.parse.add_optional(key="judges",
@@ -179,6 +212,10 @@ def run(stackargs):
 
     stack.add_substack("config0-hub:::aws::agent_call")
     stack.add_substack("config0-hub:::aws::agent_ask")
+    # Declare each selectable check here so scan can pin its version.
+    stack.add_substack("config0-hub:::aws::check_attempt_change")
+    stack.add_substack("config0-hub:::aws::forth_check")
+    stack.add_substack("config0-hub:::aws::check_codebuild")
 
     stack.init_variables()
     stack.init_substacks()
@@ -194,7 +231,10 @@ def run(stackargs):
                                        "call_name": f"{stack.task_name}-{stack.attempt}"},
                             human_description=f"Work of attempt {stack.attempt}")
 
+    check_names = _insert_checks(stack, attempt) if stack.get_attr("checks") else []
     judges = json.loads(stack.judges) if stack.get_attr("judges") else []
+    if check_names and not judges:
+        raise ValueError("checks require judges to read the results")
     if judges and not (stack.get_attr("review_key_set_name") and stack.get_attr("final_judge_task")):
         raise ValueError("judges need review_key_set_name and final_judge_task: the final judge decides the attempt")
 
@@ -208,6 +248,8 @@ def run(stackargs):
             review["model"] = stack.review_model
 
     if judges:
+        if check_names:
+            review["check_names"] = json.dumps(check_names)
         # The judges wait for the anchor alone, so they start together. The
         # anchor and the wait row are this attempt's orders too.
         stack.set_parallel(attempt_group_id=stack.attempt_group_id, attempt=stack.attempt)

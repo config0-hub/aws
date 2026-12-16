@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+"""Read one named credential in the target account, never in the stack or its orders."""
+
+from base64 import b64decode
+import json
+from os import environ as env
+import re
+import time
+
+import boto3
+from botocore.config import Config
+from botocore.exceptions import ClientError
+import requests
+
+from config0_commons.data.serialization import get_hash
+from config0_stack_runtime.resource_record import record_resource
+from config0_stack_runtime.run_store import write_entry
+
+
+def target(service: str):
+    return boto3.client(service, region_name=env["AWS_DEFAULT_REGION"],
+                        config=Config(connect_timeout=5, read_timeout=10, retries={"total_max_attempts": 2}),
+                        aws_access_key_id=env["CONFIG0_TARGET_AWS_ACCESS_KEY_ID"],
+                        aws_secret_access_key=env["CONFIG0_TARGET_AWS_SECRET_ACCESS_KEY"],
+                        aws_session_token=env["CONFIG0_TARGET_AWS_SESSION_TOKEN"])
+
+
+def credential() -> str:
+    name = env["AI_SET_NAME"]
+    ssm = target("ssm")
+    path = f"/config0/{env['CONFIG0_OWNER_ID']}/inputvars/{name}"
+    encoded = ssm.get_parameter(Name=path, WithDecryption=True)["Parameter"]["Value"]
+    return b64decode(json.loads(b64decode(encoded))[name]).decode()
+
+
+def github(token: str) -> tuple[str, str, dict]:
+    match = re.fullmatch(r"https://github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?/?", env["AI_REPOSITORY"])
+    if not match:
+        raise ValueError("Use the GitHub HTTPS repository URL")
+    owner, repo = match.groups()
+    return owner, f"https://api.github.com/repos/{owner}/{repo}", {"Authorization": f"Bearer {token}"}
+
+
+def current_head(api: str, headers: dict) -> str:
+    ref = requests.get(f"{api}/git/ref/heads/{env['AI_BRANCH']}", headers=headers, timeout=30)
+    ref.raise_for_status()
+    return ref.json()["object"]["sha"]
+
+
+def draft_pr(token: str) -> None:
+    owner, api, headers = github(token)
+    branch, base, head = env["AI_BRANCH"], env["AI_BASE"], env["AI_HEAD"]
+    task = env["AI_TASK"]
+    response = requests.get(f"{api}/pulls", headers=headers, timeout=30,
+                            params={"head": f"{owner}:{branch}", "base": base, "state": "all"})
+    response.raise_for_status()
+    existing = response.json()
+    if current_head(api, headers) != head:
+        raise ValueError("The attempt branch moved after acceptance")
+    if existing:
+        pull = existing[0]
+    else:
+        evidence = json.dumps(json.loads(env["AI_CHECKS"]), indent=2, sort_keys=True)
+        body = f"Accepted head: `{head}`\n\nChecks for this attempt:\n\n```json\n{evidence}\n```"
+        created = requests.post(f"{api}/pulls", headers=headers, timeout=30,
+                                json={"title": task, "head": branch, "base": base, "body": body, "draft": True})
+        created.raise_for_status()
+        pull = created.json()
+    if pull["head"]["sha"] != head:
+        raise ValueError("The pull request does not point to the accepted head")
+    record_resource(None, {"_id": get_hash(f"draft_pr:{env['AI_GROUP']}", algorithm="md5"),
+                           "resource_type": "pull_request", "name": task, "run_id": env["RUN_ID"],
+                           "url": pull["html_url"], "head": head, "base": base, "attempt_branch": branch})
+
+
+def notify(webhook: str) -> None:
+    if not webhook.startswith("https://"):
+        raise ValueError("The notification set must contain an HTTPS webhook URL")
+    message = (f"This run needs your answer. You have {env['AI_WINDOW']} seconds from when the wait starts. "
+               f"See the exact deadline and answer on the run page: {env['AI_RUN_URL']}")
+    try:
+        reply = requests.post(webhook, json={"text": message}, timeout=30, allow_redirects=False)
+    except requests.RequestException as error:
+        # The request error can include the secret webhook URL.
+        raise RuntimeError(f"Notification failed: {type(error).__name__}") from None
+    if not 200 <= reply.status_code < 300:
+        raise RuntimeError(f"Notification webhook returned HTTP {reply.status_code}")
+
+
+def linear(token: str, query: str, variables: dict) -> dict:
+    reply = requests.post("https://api.linear.app/graphql", headers={"Authorization": token},
+                          json={"query": query, "variables": variables}, timeout=30)
+    reply.raise_for_status()
+    result = reply.json()
+    if result.get("errors"):
+        raise RuntimeError(f"Linear refused {env['AI_CONNECTION']}: {result['errors'][0]['message']}")
+    return result["data"]
+
+
+def ticket_in(token: str) -> None:
+    query = "query($ref: String!) { issue(id: $ref) { id title description } }"
+    issue = linear(token, query, {"ref": env["AI_TICKET"]})["issue"]
+    if not issue:
+        raise ValueError(f"Linear found no issue for {env['AI_TICKET']}")
+    text = issue["title"]
+    if issue["description"]:
+        text += "\n\n" + issue["description"]
+    write_entry(env["RUN_ID"], ["tickets", env["AI_TASK"]], {"id": issue["id"], "text": text}, env=env)
+
+
+def ticket_out(token: str) -> None:
+    issue_id, draft = env["AI_ISSUE_ID"], env["AI_DRAFT"]
+    query = """query($id: String!, $after: String) {
+        issue(id: $id) {
+            comments(first: 50, after: $after) { nodes { body } pageInfo { hasNextPage endCursor } }
+        }
+    }"""
+    # A link to pull/170 is not a link to pull/17.
+    link = re.compile(rf"{re.escape(draft)}\b")
+    after = None
+    while True:
+        comments = linear(token, query, {"id": issue_id, "after": after})["issue"]["comments"]
+        if any(link.search(node["body"]) for node in comments["nodes"]):
+            return
+        if not comments["pageInfo"]["hasNextPage"]:
+            break
+        after = comments["pageInfo"]["endCursor"]
+
+    mutation = "mutation($input: CommentCreateInput!) { commentCreate(input: $input) { success } }"
+    comment = {"issueId": issue_id, "body": f"Draft pull request: {draft}"}
+    if not linear(token, mutation, {"input": comment})["commentCreate"]["success"]:
+        raise RuntimeError("Linear did not save the draft link")
+
+
+def find_build(head: str) -> dict | None:
+    # add_codebuild_ci uses NO_SOURCE. COMMIT_HASH identifies the trigger,
+    # not the checkout. Never substitute the last successful build.
+    client = target("codebuild")
+    deadline = time.monotonic() + int(env["AI_BUILD_WAIT"])
+    while True:
+        ids = client.list_builds_for_project(projectName=env["AI_BUILD_PROJECT"], sortOrder="DESCENDING")["ids"]
+        builds = client.batch_get_builds(ids=ids)["builds"] if ids else []
+        by_id = {b["id"]: b for b in builds if any(
+            v["name"] == "COMMIT_HASH" and v["value"] == head for v in b["environment"]["environmentVariables"])}
+        build = next((by_id[key] for key in ids if key in by_id), None)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or (build and build["buildStatus"] != "IN_PROGRESS"):
+            return build
+        time.sleep(min(10, remaining))
+
+
+def build_result() -> dict:
+    head = env["AI_HEAD"]
+    result = {"status": "unverified", "head": None, "summary": "No work head recorded.",
+              "first_error": None, "log_ref": None}
+    if not head:
+        return result
+    build = find_build(head)
+    if not build:
+        return {**result, "summary": f"No CodeBuild build for {head}."}
+    status = build["buildStatus"]
+    tested = next((v["value"] for v in build.get("exportedEnvironmentVariables", [])
+                   if v["name"] == "TESTED_HEAD"), None)
+    error = next((c["message"] for p in build.get("phases", []) if p.get("phaseStatus") == "FAILED"
+                  for c in p.get("contexts", []) if c.get("message")), None)
+    result.update(head=tested, summary=f"CodeBuild {build['id']}: {status}", first_error=error,
+                  log_ref=build.get("logs", {}).get("deepLink"))
+    if tested != head:
+        result["summary"] += f". Checkout does not verify {head}."
+    elif status in ("SUCCEEDED", "FAILED"):
+        _, api, headers = github(credential())
+        if current_head(api, headers) != head:
+            result["summary"] += ". The attempt branch moved."
+        else:
+            result["status"] = "passed" if status == "SUCCEEDED" else "failed"
+    return result
+
+
+def codebuild() -> None:
+    try:
+        result = build_result()
+    except (ClientError, requests.RequestException) as error:
+        result = {"status": "unverified", "head": None, "summary": "Could not verify the CodeBuild result.",
+                  "first_error": str(error), "log_ref": None}
+    key = ["checks", env["AI_TASK"], int(env["AI_ATTEMPT"]), env["AI_CHECK"]]
+    write_entry(env["RUN_ID"], key, result, env=env)
+
+
+if __name__ == "__main__":
+    if env["AI_CONNECTION"] == "codebuild":
+        codebuild()
+    else:
+        actions = {"draft_pr": draft_pr, "notify": notify, "ticket_in": ticket_in, "ticket_out": ticket_out}
+        actions[env["AI_CONNECTION"]](credential())

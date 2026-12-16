@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Start the workspace's Python application and exercise one HTTP action on loopback."""
+
+from http.client import HTTPConnection
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import time
+from zipfile import ZipFile
+
+
+def get(port: int, path: str) -> tuple[int, str]:
+    connection = HTTPConnection("127.0.0.1", port, timeout=3)
+    try:
+        connection.request("GET", path)
+        response = connection.getresponse()
+        return response.status, response.read().decode()
+    finally:
+        connection.close()
+
+
+def exercise(app: Path, path: str) -> tuple[str | None, str | None]:
+    with socket.socket() as available:
+        available.bind(("127.0.0.1", 0))
+        port = available.getsockname()[1]
+    with subprocess.Popen([sys.executable, "-I", str(app), str(port)], env={}, stdout=subprocess.DEVNULL) as server:
+        try:
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                if server.poll() is not None:
+                    return None, f"Application exited with {server.returncode} before readiness."
+                try:
+                    status, _ = get(port, "/ready")
+                except ConnectionRefusedError:
+                    time.sleep(0.2)
+                    continue
+                if status == 200:
+                    status, body = get(port, path)
+                    return body, None if status == 200 else f"HTTP {status}"
+                time.sleep(0.2)
+            return None, "Application not ready within 30 seconds."
+        finally:
+            server.kill()
+
+
+def main() -> None:
+    story = json.loads(os.environ["AI_STORY"])
+    app = Path(os.environ["CHROOTFILES_DEST_DIR"]) / "app.pyz"
+    with ZipFile(app) as archive:
+        head = archive.read("HEAD").decode().strip()
+    if head == story["head"]:
+        actual, error = exercise(app, story["path"])
+    else:
+        actual, error = None, "The application is not the accepted build."
+    print("CONFIG0_STORY_RESULT=" + json.dumps({"head": head, "actual": actual, "error": error}))
+
+
+if __name__ == "__main__":
+    main()
