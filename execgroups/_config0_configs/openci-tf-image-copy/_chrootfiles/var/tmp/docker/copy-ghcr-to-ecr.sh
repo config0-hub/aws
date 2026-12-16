@@ -72,8 +72,16 @@ if [ "$METHOD" = "destroy" ]; then
     exit 0
 fi
 
-docker pull "$GHCR_IMAGE"
-docker tag "$GHCR_IMAGE" "$ECR_IMAGE"
 aws ecr get-login-password --region "$REGION" | docker login --username AWS --password-stdin "$ECR_REGISTRY"
-docker push "$ECR_IMAGE"
+# Docker push can reformat the manifest. Buildx must not wrap it in an index.
+docker buildx imagetools create --prefer-index=false --tag "$ECR_IMAGE" "$GHCR_IMAGE"
+
+EXPECTED_DIGEST="${GHCR_IMAGE##*@}"
+ECR_DIGEST="$(aws ecr describe-images --region "$REGION" \
+    --repository-name "$PROJECT" --image-ids imageTag="$ECR_IMAGE_TAG" \
+    --query 'imageDetails[0].imageDigest' --output text)"
+if [[ "$ECR_DIGEST" != "$EXPECTED_DIGEST" ]]; then
+    echo "ERROR: digest mismatch for ${ECR_IMAGE}: expected ${EXPECTED_DIGEST}, got ${ECR_DIGEST}" >&2
+    exit 1
+fi
 echo "copied ${GHCR_IMAGE} -> ${ECR_IMAGE}"
