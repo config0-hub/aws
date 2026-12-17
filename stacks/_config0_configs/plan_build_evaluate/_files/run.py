@@ -37,7 +37,9 @@ def run(stackargs):
         "task": "Plan only. Do not build or change files. Read Zeeter.txt and BUILD.md. Expand the following request "
         "into a short spec and one measurable code quality criterion. Write one independent browser scenario each "
         "for identity, publishing and social interactions. Start each with no accounts and an empty app. Give "
-        "visible actions and expected outcomes, not code or selectors. Each criterion must score at least 8/10. "
+        "visible actions and expected outcomes, not code or selectors. Before answering, check every scenario "
+        "value against your spec, including lengths and formats. Correct any mismatch. Use invalid values only "
+        "when the step explicitly tests rejection. Each criterion must score at least 8/10. "
         "Stay inside this checkout. Original request:\n" + stack.task,
     }, human_description="Plan the app and its acceptance criteria")
     stack.report.run(display=True, timeout=120, human_description="Save the planner's verified result",
