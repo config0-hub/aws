@@ -45,11 +45,21 @@ REVIEW_TASK_SCHEMA = {
 }
 
 
-def _insert_checks(stack, attempt):
+# The six app workflows use these checks. The ask order needs a finding to compose the next brief.
+APP_CHECKS = ("config0-hub:::aws::check_app_code", "config0-hub:::aws::check_browser")
+APP_CHECK_RULE = (
+    "\nIf the current check is unverified, return score 0 with exactly one finding. "
+    "Name the verification problem and say it is not an app defect and needs no app change. "
+    "Do not invent app faults. Never return empty findings below the threshold."
+)
+
+
+def _insert_checks(stack, attempt, checks):
     """Only declared substacks can be selected: scan locks each literal address."""
-    checks = json.loads(stack.checks)
     if not isinstance(checks, list):
         raise ValueError("checks must be a JSON list of check stacks")
+    if not checks:
+        return []
     children = {entry["asset"]: getattr(stack, label)
                 for label, entry in stack.get_substack_catalogue().items()
                 if label not in ("agent_call", "agent_ask")}
@@ -217,7 +227,9 @@ def run(stackargs):
     stack.add_substack("config0-hub:::aws::agent_ask")
     # Declare each selectable check here so scan can pin its version.
     stack.add_substack("config0-hub:::aws::check_attempt_change")
+    stack.add_substack("config0-hub:::aws::check_app_code")
     stack.add_substack("config0-hub:::aws::zeeter_check")
+    stack.add_substack("config0-hub:::aws::check_browser")
     stack.add_substack("config0-hub:::aws::check_codebuild")
 
     stack.init_variables()
@@ -234,12 +246,11 @@ def run(stackargs):
                                        "call_name": f"{stack.task_name}-{stack.attempt}"},
                             human_description=f"Work of attempt {stack.attempt}")
 
-    check_names = _insert_checks(stack, attempt) if stack.get_attr("checks") else []
+    checks = json.loads(stack.checks) if stack.get_attr("checks") else []
+    check_names = _insert_checks(stack, attempt, checks)
     judges = json.loads(stack.judges) if stack.get_attr("judges") else []
-    if check_names and not judges:
-        raise ValueError("checks require judges to read the results")
-    if judges and not (stack.get_attr("review_key_set_name") and stack.get_attr("final_judge_task")):
-        raise ValueError("judges need review_key_set_name and final_judge_task: the final judge decides the attempt")
+    if (check_names or judges) and not (stack.get_attr("review_key_set_name") and stack.get_attr("final_judge_task")):
+        raise ValueError("checks and judges need review_key_set_name and final_judge_task")
 
     reviewed = bool(stack.get_attr("review_key_set_name"))
     if reviewed:
@@ -252,9 +263,9 @@ def run(stackargs):
         if stack.get_attr("review_max_budget_usd") is not None:
             review["max_budget_usd"] = stack.review_max_budget_usd
 
+    if check_names:
+        review["check_names"] = json.dumps(check_names)
     if judges:
-        if check_names:
-            review["check_names"] = json.dumps(check_names)
         # The judges wait for the anchor alone, so they start together. The
         # anchor and the wait row are this attempt's orders too.
         stack.set_parallel(attempt_group_id=stack.attempt_group_id, attempt=stack.attempt)
@@ -271,8 +282,11 @@ def run(stackargs):
                                     human_description=f"Judge {judge['area']} of attempt {stack.attempt}")
         # The wait row: the final judge runs after every judge's evaluation order.
         stack.unset_parallel()
+    if judges or check_names:
         review.update(task=stack.final_judge_task, task_name=stack.task_name,
                       judge_areas=json.dumps([judge["area"] for judge in judges]))
+        if any(check["stack"] in APP_CHECKS for check in checks):
+            review["task"] += APP_CHECK_RULE
 
     if reviewed:
         stack.agent_call.insert(display=True,

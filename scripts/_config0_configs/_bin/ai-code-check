@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""Send locked checks to the agent server. Only the result comes back to the worker."""
+
+import inspect
+import json
+from os import environ as env
+import re
+import shlex
+import time
+
+
+def check(mode: str, prepared: str) -> dict:
+    """Run in the disposable checkout on the server, never as the daemon user."""
+    from pathlib import Path
+    import re
+    import subprocess
+
+    errors = []
+
+    def run(repair: str, *args: str, timeout: int | None = None) -> str:
+        if timeout:
+            args = ("timeout", "--kill-after=5s", f"{timeout}s", *args)
+        result = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, errors="replace")
+        if timeout and result.returncode in (124, -9):
+            errors.append(f"{repair}: timed out after {timeout}s. Stop any servers or other processes you started.")
+        elif result.returncode:
+            errors.append(f"{repair}: {result.stdout.strip()[:500]}")
+        return result.stdout
+
+    formatter = ['/opt/zeeter/node_modules/.bin/prettier', '--no-config', '--no-editorconfig', '--ignore-path', '/dev/null']
+    types = ['/opt/zeeter/node_modules/.bin/tsc', '--allowJs', '--checkJs', '--strict', '--noEmit',
+             '--target', 'es2022', 'post.mjs']
+    if mode == 'prepare':
+        limit, = re.findall(r'Post content is limited to (\d+) characters', Path('Zeeter.txt').read_text())
+        source = f'export function canPublish(text){{return text.trim().length>0 && [...text].length<={limit}}}\n'
+        return {'source': source}
+    if mode == 'correct':
+        Path('post.mjs').write_text(prepared)
+        run('Correct the post validator formatting', *formatter, '--write', 'post.mjs')
+        run('Type the post validator with JSDoc', *types)
+        return {'source': Path('post.mjs').read_text(), 'errors': errors}
+    if mode == 'lint':
+        for document in ('Zeeter.txt', 'BUILD.md'):
+            lines = Path(document).read_text().splitlines()
+            if not lines:
+                errors.append(f'{document} is empty.')
+            for n, line in enumerate(lines, 1):
+                if line.rstrip() != line or line.startswith(('<<<<<<< ', '=======', '>>>>>>> ')):
+                    errors.append(f'{document}:{n}: check whitespace or unresolved merge markers.')
+        return {'errors': errors[:8]}
+
+    files = sorted(p for p in Path().rglob('*') if p.suffix in ('.js', '.mjs', '.cjs') and p.is_file())
+    if not files:
+        return {'errors': ["Build the app in JavaScript. No JavaScript files found."]}
+    sources = [f"./{p}" for p in files]
+    run("Format the listed files with prettier --write", *formatter, '--check', *sources)
+    needs_format = bool(errors)
+    for path in sources:
+        run(f"Fix the syntax in {path}", "node", "--check", path)
+    if mode == 'types':
+        run('Repair post.mjs without disabling type checks', *types)
+    if mode == "structure":
+        # Use the server's parser, not a configuration or dependency from the checkout.
+        run("Keep server dependencies out of public/. Move storage and Node calls behind the server API",
+            "node", "-e", '''
+const ts = require('/opt/zeeter/node_modules/typescript');
+const fs = require('node:fs');
+const builtins = require('node:module').isBuiltin;
+const client = process.argv.slice(1).filter(p => p.startsWith('./public/'));
+if (!client.length) { console.log('Put browser JavaScript under public/'); process.exit(1); }
+for (const path of client) {
+  for (const dep of ts.preProcessFile(fs.readFileSync(path,'utf8'), true, true).importedFiles) {
+    if (builtins(dep.fileName) || !dep.fileName.startsWith('.') ||
+        !require('node:path').resolve(require('node:path').dirname(path), dep.fileName)
+         .startsWith(process.cwd() + '/public/')) {
+      console.log(path + ' imports ' + dep.fileName); process.exitCode = 1;
+    }
+  }
+}''', *sources)
+    for path in ("install", "start"):
+        if not Path(path).is_file() or not Path(path).stat().st_mode & 0o111:
+            errors.append(f"Commit executable ./{path} as BUILD.md requires.")
+    if Path('install').is_file() and Path('install').stat().st_mode & 0o111:
+        run("Fix ./install on a clean checkout without network access", "./install", timeout=60)
+    tests = [path for path in sources if path.startswith('./test/') and '.test.' in path]
+    if not tests:
+        errors.append("Add Node tests under test/ named *.test.js or *.test.mjs.")
+    else:
+        # Force the process group to exit on timeout. Node's --test-force-exit reports a leaked server as a pass.
+        before = len(errors)
+        output = run("Fix the failing node --test case", "node", "--test", "--test-timeout=60000",
+                     "--test-reporter=tap", *tests, timeout=60)
+        if len(errors) == before and not any(
+                line.startswith('# pass ') and line.split()[-1].isdigit() and int(line.split()[-1]) > 0
+                for line in output.splitlines()):
+            errors.append("node --test must run at least one passing test.")
+    if mode == 'repair' and needs_format:
+        # Apply automatic fixes only in the disposable copy. Keep the pushed head
+        # red and give the builder the exact command that repaired formatting.
+        before = len(errors)
+        run('Fix the syntax before formatting', *formatter, '--write', *sources)
+        if len(errors) == before:
+            errors[0] = 'Formatting fixed in the check copy. Apply /opt/zeeter/node_modules/.bin/prettier --no-config --write . on the branch.'
+    return {'errors': errors[:8]}
+
+
+def server(repository: str, branch: str, parameter: str, region: str, mode: str, source: str, prepared: str) -> None:
+    """The instance role reads the set. No credential enters the command or the test service."""
+    from base64 import b64decode, b64encode
+    import json
+    import subprocess
+    import tempfile
+
+    import boto3
+
+    value = boto3.client('ssm', region_name=region).get_parameter(Name=parameter, WithDecryption=True)
+    pairs = json.loads(b64decode(value['Parameter']['Value']))
+    token = b64decode(pairs[parameter.split('/')[-1]])
+    auth = b64encode(b'x-access-token:' + token).decode()
+    with tempfile.TemporaryDirectory() as folder:
+        subprocess.run(['git', 'clone', '--quiet', '--bare', '--depth=1', '--single-branch', '--branch', branch,
+                        '--no-tags', '--', repository, folder], check=True,
+                       env={'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'http.https://github.com/.extraheader',
+                            'GIT_CONFIG_VALUE_0': 'Authorization: Basic ' + auth})
+        head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=folder, text=True).strip()
+        archive = subprocess.check_output(['git', 'archive', head], cwd=folder)
+    # Only this transient service opens the checkout. It has its own uid, private /tmp,
+    # loopback only, no home directories and no access to the runner's worktrees.
+    program = '''
+import json, os, subprocess, tempfile
+os.chdir(tempfile.mkdtemp())
+os.environ['HOME'] = os.getcwd()
+subprocess.run(['tar', 'xf', '-'], check=True)
+''' + source + f'\nprint(json.dumps(check({mode!r}, {prepared!r})))'
+    output = subprocess.check_output([
+        'systemd-run', '--wait', '--pipe', '--quiet', '--collect', '-p', 'DynamicUser=yes',
+        '-p', 'PrivateTmp=yes', '-p', 'PrivateNetwork=yes', '-p', 'ProtectHome=yes',
+        '-p', 'InaccessiblePaths=/var/lib/config0-agent-runner', '-p', 'RuntimeMaxSec=360',
+        '/usr/bin/python3', '-I', '-c', program,
+    ], input=archive)
+    print(json.dumps({'head': head, **json.loads(output)}))
+
+
+def command() -> str:
+    repository = env['AI_REPOSITORY']
+    if not re.fullmatch(r'https://github\.com/[\w.-]+/[\w.-]+', repository):
+        raise ValueError('Use a GitHub HTTPS repository URL')
+    parameter = f"/config0/{env['CONFIG0_OWNER_ID']}/inputvars/{env['AI_SET_NAME']}"
+    prepared = ''
+    if env['AI_MODE'] == 'correct':
+        from config0_qhost_client import QHostClient
+
+        client = QHostClient.from_run_token(env['QHOST_URL'], env['QHOST_JWT_TOKEN'])
+        row, = client.list_resources(client.owner_id, resource_type='run_store', match={
+            'run_id': env['RUN_ID'], 'path_index': {'0': 'preparation', '1': 'zeeter', '2': 'prepare'}})
+        prepared = row['data']['value']['source']
+    args = (repository, env['AI_BRANCH'], parameter, env['AWS_DEFAULT_REGION'], env['AI_MODE'],
+            inspect.getsource(check), prepared)
+    code = inspect.getsource(server) + f'\nserver(*{args!r})'
+    return '/opt/config0-agent-runner/venv/bin/python -I -c ' + shlex.quote(code)
+
+
+def result(expected: str, command_id: str | None, report: dict) -> dict:
+    head = report.get('head')
+    errors = report.get('errors')
+    if not expected or head != expected or errors is None:
+        message = f"SSM did not verify work head {expected or None}. Tested head: {head}."
+        return {'status': 'unverified', 'head': head, 'summary': message, 'first_error': message, 'log_ref': command_id}
+    return {'status': 'failed' if errors else 'passed', 'head': head, 'log_ref': command_id,
+            'summary': '\n'.join(errors)[:2000] or 'JavaScript checks, install and Node tests passed.',
+            'first_error': errors[0] if errors else None}
+
+
+def run_check() -> dict:
+    import boto3
+
+    head = env.get('AI_HEAD')
+    if 'AI_HEAD' in env and not head:
+        return result(head, None, {})
+    ssm = boto3.client('ssm', region_name=env['AWS_DEFAULT_REGION'],
+                       aws_access_key_id=env['CONFIG0_TARGET_AWS_ACCESS_KEY_ID'],
+                       aws_secret_access_key=env['CONFIG0_TARGET_AWS_SECRET_ACCESS_KEY'],
+                       aws_session_token=env['CONFIG0_TARGET_AWS_SESSION_TOKEN'])
+    instance = env['AI_INSTANCE']
+    sent = ssm.send_command(InstanceIds=[instance], DocumentName='AWS-RunShellScript', TimeoutSeconds=60,
+                            Parameters={'commands': [command()], 'executionTimeout': ['420']})
+    command_id = sent['Command']['CommandId']
+    deadline = time.monotonic() + 480
+    while time.monotonic() < deadline:
+        rows = ssm.list_command_invocations(CommandId=command_id, InstanceId=instance)['CommandInvocations']
+        if rows and rows[0]['Status'] == 'Success':
+            output = ssm.get_command_invocation(CommandId=command_id, InstanceId=instance)['StandardOutputContent']
+            report = json.loads(output)
+            if 'AI_HEAD' not in env:
+                return report
+            return result(head, command_id, report)
+        if rows and rows[0]['Status'] in ('Cancelled', 'Failed', 'TimedOut'):
+            break
+        time.sleep(3)
+    return result(head, command_id, {})
+
+
+if __name__ == '__main__':
+    from botocore.exceptions import ClientError
+    from config0_stack_runtime.run_store import write_entry
+
+    try:
+        value = run_check()
+    except ClientError as error:
+        if 'AI_HEAD' not in env:
+            raise
+        value = result(env['AI_HEAD'], None, {})
+        value['first_error'] = error.response['Error']['Code']
+    if 'AI_HEAD' not in env and not value.get('head'):
+        raise ValueError(f"Server could not run {env['AI_MODE']}: {value['summary']}")
+    write_entry(env['RUN_ID'], json.loads(env['AI_CHECK_PATH']), value, env=env)

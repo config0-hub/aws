@@ -69,10 +69,20 @@ def main() -> None:
 
     run = env["RUN_ID"]
     client = QHostClient.from_run_token(env["QHOST_URL"], env["QHOST_JWT_TOKEN"])
-    rows = client.list_resources(client.owner_id, resource_type="agent_result", name=env["AI_TESTER"],
+    rows = client.list_resources(client.owner_id, resource_type="agent_result", name=env.get("AI_PLAN") or env["AI_TESTER"],
                                  match={"run_id": run})
     call = rows[0]["data"] if len(rows) == 1 else {}
-    result = score(env["AI_HEAD"], json.loads(env["AI_WORKFLOWS"]), call, read_report(call))
+    report = read_report(call)
+    if env.get("AI_PLAN"):
+        if not report:
+            raise ValueError("No matching planner report for this run and commit")
+        write_entry(run, ["plan", "zeeter"], report, env=env)
+        return
+    result = score(env["AI_HEAD"], json.loads(env["AI_WORKFLOWS"]), call, report)
+    if env.get("AI_OBSERVATIONS") == "yes" and result["status"] != "unverified":
+        for row in report["workflows"]:
+            if not row["step"]:
+                result["summary"] += f"\n{row['name']}: {row['observed']}"
     write_entry(run, json.loads(env["AI_CHECK_PATH"]), result, env=env)
 
 

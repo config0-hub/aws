@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+"""A model's score never substitutes for a passing check of the accepted head."""
+
+import json
+from os import environ as env
+
+
+def require_passes(head: str, names: list[str], results: dict) -> None:
+    if not head or not names:
+        raise ValueError('Missing work head or required checks')
+    for name in names:
+        check = results.get(name) or {}
+        if check.get('status') != 'passed' or check.get('head') != head:
+            raise ValueError(f'{name} did not pass on {head}: {check.get("summary", "no result")}')
+
+
+if __name__ == '__main__':
+    from config0_qhost_client import QHostClient
+
+    client = QHostClient.from_run_token(env['QHOST_URL'], env['QHOST_JWT_TOKEN'])
+    run, task = env['RUN_ID'], env['AI_TASK']
+    row, = client.list_resources(client.owner_id, resource_type='attempt_group', name=task, match={'run_id': run})
+    group = row['data']
+    if group['status'] not in ('evaluated', 'closed') or group['outcome'] != 'succeeded':
+        raise ValueError(f'{task} has no accepted attempt')
+    n = group['attempt']
+    item = next(entry for entry in group['attempts'] if entry['attempt'] == n)
+    checks = client.list_resources(client.owner_id, resource_type='run_store', match={
+        'run_id': run, 'path_index': {'0': 'checks', '1': task, '2': n}})
+    require_passes(item['work']['diff_range']['head'], json.loads(env['AI_REQUIRED']),
+                   {row['data']['path'][3]: row['data']['value'] for row in checks})

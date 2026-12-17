@@ -195,22 +195,6 @@ reason and an empty workflows list.
 
 """ + WORKFLOWS
 
-SCHEMA = {
-    "type": "object", "required": ["status", "reason", "workflows"],
-    "properties": {
-        "status": {"enum": ["tested", "failed", "unverified"]},
-        "reason": {"type": "string", "maxLength": 300},
-        "workflows": {"type": "array", "items": {
-            "type": "object", "required": ["name", "step", "observed"],
-            "properties": {
-                "name": {"type": "string"},
-                "step": {"type": "integer", "minimum": 0},
-                "observed": {"type": "string", "minLength": 1, "maxLength": 240},
-            },
-        }},
-    },
-}
-
 
 def run(stackargs):
     stack = newStack(stackargs)
@@ -222,51 +206,16 @@ def run(stackargs):
     stack.parse.add_required(key="artifact_prefix", types="str")
     stack.parse.add_required(key="repository_url", types="str")
     stack.parse.add_required(key="repository_credential_set_name", types="str")
-    stack.add_script("config0-hub:::aws::zeeter-check", "checker")
+    stack.add_substack("config0-hub:::aws::check_browser")
     stack.init_variables()
-    stack.init_scripts()
-
-    group = stack.get_resource(match={"_id": stack.attempt_group_id},
-                               must_be_one=True, overlay_tfstate=False)[0]
-    if group["attempt"] != stack.attempt or group["name"] != stack.task_name:
-        raise ValueError("Zeeter check does not match the task and current attempt")
-    entry = next(item for item in group["attempts"] if item["attempt"] == stack.attempt)
-    head = (entry["work"].get("diff_range") or {}).get("head")
-    locked = stack.get_locked_asset(shelloutconfig=stack.checker.asset)
-    if not locked:
-        raise ValueError(f"No lock entry for {stack.checker.asset}")
-
-    name = f"{stack.task_name}-{stack.attempt}-test-{stack.check_name}"
-    if head:
-        # Judge submit checks out the attempt branch without pushing. Its normal
-        # evaluation would write an extra judge area instead of a check result.
-        # Wait for the tester to settle, not for it to succeed.
-        stack.set_parallel(attempt_group_id=stack.attempt_group_id, attempt=stack.attempt)
-        submit = stack.add_jiffy_cli(
-            order_type="agent-server-submit::api", role="agent/server/submit", pargs="agent server submit",
-            overide_values={
-                "call": "judge", "call_name": name, "task": TASK, "task_schema": SCHEMA,
-                "adapter": "claude", "model": "claude-sonnet-5-5", "key_set_name": "CLAUDE_CODE_OAUTH_TOKEN",
-                "hostname": stack.hostname, "artifact_prefix": stack.artifact_prefix,
-                "repository_url": stack.repository_url,
-                "repository_credential_set_name": stack.repository_credential_set_name,
-                "max_turns": 120, "max_budget_usd": 1.5, "phase2complete_timeout": 1800,
-            },
-            attempt_group_id=stack.attempt_group_id, attempt=stack.attempt,
-            timeout=900, retries=1, display=True, human_description=f'Submit "{name}", attempt {stack.attempt}',
-        )
-        submit["must_succeed"] = False
-        stack.unset_parallel()
+    stack.init_substacks()
 
     workflows = yaml.safe_load(WORKFLOWS)["test_workflows"]
-    stack.add_jiffy_cli(
-        order_type="external-shellout::proxy", role="resource/cli/shellout", pargs="execute command",
-        overide_values={"shelloutconfig": locked, "env_vars": {
-            "AI_CHECK_PATH": json.dumps(["checks", stack.task_name, stack.attempt, stack.check_name]),
-            "AI_HEAD": head or "", "AI_TESTER": name,
-            "AI_WORKFLOWS": json.dumps({key: item["num_substeps"] for key, item in workflows.items()}),
-        }},
-        attempt_group_id=stack.attempt_group_id, attempt=stack.attempt,
-        timeout=300, retries=1, display=True, human_description=f'Score "{name}"',
-    )
+    stack.check_browser.insert(display=True, arguments={
+        "attempt_group_id": stack.attempt_group_id, "attempt": stack.attempt,
+        "task_name": stack.task_name, "check_name": stack.check_name,
+        "hostname": stack.hostname, "artifact_prefix": stack.artifact_prefix,
+        "repository_url": stack.repository_url, "repository_credential_set_name": stack.repository_credential_set_name,
+        "browser_task": TASK, "workflow_steps": json.dumps({k: v["num_substeps"] for k, v in workflows.items()}),
+    }, human_description="Run the trial workflows in Chromium")
     return stack.get_results()
