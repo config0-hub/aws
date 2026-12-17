@@ -3,6 +3,12 @@ variable "key_name" {
   type        = string
 }
 
+variable "key_type" {
+  description = "Type of key pair EC2 generates."
+  type        = string
+  default     = "rsa"
+}
+
 variable "aws_default_region" {
   description = "AWS region of the key pair and of its SSM parameter."
   type        = string

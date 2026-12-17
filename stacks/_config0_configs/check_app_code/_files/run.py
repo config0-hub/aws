@@ -12,7 +12,7 @@ def run(stackargs):
     stack.parse.add_required(key="hostname", types="str")
     stack.parse.add_required(key="repository_url", types="str")
     stack.parse.add_required(key="repository_credential_set_name", types="str")
-    stack.parse.add_required(key="check_mode", types="str", choices=["structure", "tests", "repair", "types"])
+    stack.parse.add_required(key="check_mode", types="str", choices=["structure", "tests", "repair", "types", "sheet"])
     stack.add_script("config0-hub:::aws::ai-code-check", "checker")
     stack.init_variables()
     stack.init_scripts()

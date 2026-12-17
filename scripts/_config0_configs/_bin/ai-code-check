@@ -9,6 +9,46 @@ import shlex
 import time
 
 
+def check_sheet() -> dict:
+    """Choose fresh inputs after the push. Only the child imports the submitted module."""
+    import json
+    import secrets
+    import subprocess
+    import sys
+
+    # Vary the corners, not the rule. Keep spaces outside the lost range in both cases.
+    row = 2 + secrets.randbelow(997)
+    left, right = (secrets.choice('BCDEFGHIJKLMNOPQRSTUVWXYZ') for _ in range(2))
+    cases = [
+        ('r11', 'A1', f'=sum( {left}{row + 1} : {right}{row} ,007)', 'delete_rows', [row, 2],
+         'A1', '=sum( #REF! ,007)'),
+        ('r12', 'B2', f'=A1+B2+SUM( {right}1 : {left}{row} )', 'copy', ['B2', 'B1'],
+         'B1', '=#REF!+B1+SUM( #REF! )'),
+    ]
+    probe = '''
+import json, sys
+sys.path.append('src')
+out = sys.stdout
+sys.stdout = sys.stderr
+from sheet import Sheet
+cell, formula, method, args, target = json.load(sys.stdin)
+sheet = Sheet()
+sheet.set(cell, formula)
+getattr(sheet, method)(*args)
+out.write(sheet.text(target))
+'''
+    for rule, cell, formula, method, args, target, expected in cases:
+        observed = subprocess.run([sys.executable, '-I', '-B', '-c', probe], text=True, errors='replace',
+                                  input=json.dumps([cell, formula, method, args, target]), capture_output=True)
+        if observed.returncode or observed.stdout != expected:
+            actual = (f'exit {observed.returncode}: {observed.stderr[-300:]}' if observed.returncode
+                      else repr(observed.stdout[:300]))
+            error = (f'{rule}: set({cell!r}, {formula!r}); {method}{tuple(args)!r}; text({target!r}) '
+                     f'expected {expected!r}, actual {actual}')
+            return {'errors': [error]}
+    return {'errors': [], 'summary': 'Independent range deletion and copy passed.'}
+
+
 def check(mode: str, prepared: str) -> dict:
     """Run in the disposable checkout on the server, never as the daemon user."""
     from pathlib import Path
@@ -119,12 +159,16 @@ def server(repository: str, branch: str, parameter: str, region: str, mode: str,
     token = b64decode(pairs[parameter.split('/')[-1]])
     auth = b64encode(b'x-access-token:' + token).decode()
     with tempfile.TemporaryDirectory() as folder:
-        subprocess.run(['git', 'clone', '--quiet', '--bare', '--depth=1', '--single-branch', '--branch', branch,
+        subprocess.run(['git', 'clone', '--quiet', '--bare', '--depth=2', '--single-branch', '--branch', branch,
                         '--no-tags', '--', repository, folder], check=True,
                        env={'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'http.https://github.com/.extraheader',
                             'GIT_CONFIG_VALUE_0': 'Authorization: Basic ' + auth})
         head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=folder, text=True).strip()
         archive = subprocess.check_output(['git', 'archive', head], cwd=folder)
+        # A changed assertion is evidence, not an automatic failure. Include removed files too.
+        changes = subprocess.check_output([
+            'git', 'diff-tree', '--no-commit-id', '--no-renames', '--diff-filter=MDT', '-p', '-U0', head,
+            '--', 'src/test_sheet.py', 'test/*.test.*'], cwd=folder, text=True, errors='replace')
     # Only this transient service opens the checkout. It has its own uid, private /tmp,
     # loopback only, no home directories and no access to the runner's worktrees.
     program = '''
@@ -132,14 +176,19 @@ import json, os, subprocess, tempfile
 os.chdir(tempfile.mkdtemp())
 os.environ['HOME'] = os.getcwd()
 subprocess.run(['tar', 'xf', '-'], check=True)
-''' + source + f'\nprint(json.dumps(check({mode!r}, {prepared!r})))'
+''' + source
+    call = 'check_sheet()' if mode == 'sheet' else f'check({mode!r}, {prepared!r})'
+    program += f'\nprint(json.dumps({call}))'
     output = subprocess.check_output([
         'systemd-run', '--wait', '--pipe', '--quiet', '--collect', '-p', 'DynamicUser=yes',
         '-p', 'PrivateTmp=yes', '-p', 'PrivateNetwork=yes', '-p', 'ProtectHome=yes',
         '-p', 'InaccessiblePaths=/var/lib/config0-agent-runner', '-p', 'RuntimeMaxSec=360',
         '/usr/bin/python3', '-I', '-c', program,
     ], input=archive)
-    print(json.dumps({'head': head, **json.loads(output)}))
+    report = {'head': head, **json.loads(output)}
+    if changes:
+        report['existing_test_diff'] = changes[:2000]
+    print(json.dumps(report))
 
 
 def command() -> str:
@@ -156,7 +205,7 @@ def command() -> str:
             'run_id': env['RUN_ID'], 'path_index': {'0': 'preparation', '1': 'zeeter', '2': 'prepare'}})
         prepared = row['data']['value']['source']
     args = (repository, env['AI_BRANCH'], parameter, env['AWS_DEFAULT_REGION'], env['AI_MODE'],
-            inspect.getsource(check), prepared)
+            inspect.getsource(check_sheet if env['AI_MODE'] == 'sheet' else check), prepared)
     code = inspect.getsource(server) + f'\nserver(*{args!r})'
     return '/opt/config0-agent-runner/venv/bin/python -I -c ' + shlex.quote(code)
 
@@ -168,7 +217,8 @@ def result(expected: str, command_id: str | None, report: dict) -> dict:
         message = f"SSM did not verify work head {expected or None}. Tested head: {head}."
         return {'status': 'unverified', 'head': head, 'summary': message, 'first_error': message, 'log_ref': command_id}
     return {'status': 'failed' if errors else 'passed', 'head': head, 'log_ref': command_id,
-            'summary': '\n'.join(errors)[:2000] or 'JavaScript checks, install and Node tests passed.',
+            **({'existing_test_diff': report['existing_test_diff']} if 'existing_test_diff' in report else {}),
+            'summary': '\n'.join(errors)[:2000] or report.get('summary') or 'JavaScript checks, install and Node tests passed.',
             'first_error': errors[0] if errors else None}
 
 

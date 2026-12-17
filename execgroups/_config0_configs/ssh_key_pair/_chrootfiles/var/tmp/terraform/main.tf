@@ -4,7 +4,7 @@
 # the private half.
 resource "awscc_ec2_key_pair" "this" {
   key_name = var.key_name
-  key_type = "rsa"
+  key_type = var.key_type
 
   # Every property is create-only, tags included: a changed tag replaces the
   # key pair, and with it the private half. The tags stay fixed.
