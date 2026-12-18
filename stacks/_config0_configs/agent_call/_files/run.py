@@ -101,8 +101,18 @@ def _checked_task(stack, group):
     """Only the final judge compares this attempt with the earlier evidence."""
     names = json.loads(stack.check_names)
     entries = {entry["attempt"]: entry for entry in group["attempts"]}
-    checks = _check_results(stack, names, entries[stack.attempt])
-    task = f"{stack.task}\n\nCheck results for this attempt, by name:\n{json.dumps(checks, sort_keys=True)}"
+    current = entries[stack.attempt]
+    checks = _check_results(stack, names, current)
+    task = stack.task
+    if stack.call == "judge":
+        task += ("\n\nCopy supplied commands exactly. If a command fails, compare what you ran with the supplied "
+                 "command character by character. Correct your transcription and rerun it before reporting a failure.")
+    if stack.call == "review" and stack.attempt > 1:
+        head = ((current.get("work") or {}).get("diff_range") or {}).get("head")
+        task += (f"\n\nYou are judging attempt {stack.attempt}, work head {head}. For a current check error, "
+                 "quote only that check's first_error below, never an example from a test diff or an earlier "
+                 "attempt. The input can change even when the head is the same.")
+    task += f"\n\nCheck results for this attempt, by name:\n{json.dumps(checks, sort_keys=True)}"
     if stack.call == "review" and stack.attempt > 1:
         history = {}
         for number, entry in entries.items():
@@ -114,7 +124,8 @@ def _checked_task(stack, group):
                 "verdicts": stack.run_store.get(["ai-eval", stack.task_name, number]) or {},
                 "review": {key: review[key] for key in REVIEW_RESULT_KEYS if key in review},
             }
-        task += f"\n\nEarlier attempts, by number:\n{json.dumps(history, sort_keys=True)}"
+        task += ("\n\nEarlier attempts are for comparison only. Their errors are not this attempt's results."
+                 f" History by number:\n{json.dumps(history, sort_keys=True)}")
     return task
 
 

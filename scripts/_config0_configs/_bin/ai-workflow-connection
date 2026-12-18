@@ -5,11 +5,9 @@ from base64 import b64decode
 import json
 from os import environ as env
 import re
-import time
 
 import boto3
 from botocore.config import Config
-from botocore.exceptions import ClientError
 import requests
 
 from config0_commons.data.serialization import get_hash
@@ -132,63 +130,6 @@ def ticket_out(token: str) -> None:
         raise RuntimeError("Linear did not save the draft link")
 
 
-def find_build(head: str) -> dict | None:
-    # add_codebuild_ci uses NO_SOURCE. COMMIT_HASH identifies the trigger,
-    # not the checkout. Never substitute the last successful build.
-    client = target("codebuild")
-    deadline = time.monotonic() + int(env["AI_BUILD_WAIT"])
-    while True:
-        ids = client.list_builds_for_project(projectName=env["AI_BUILD_PROJECT"], sortOrder="DESCENDING")["ids"]
-        builds = client.batch_get_builds(ids=ids)["builds"] if ids else []
-        by_id = {b["id"]: b for b in builds if any(
-            v["name"] == "COMMIT_HASH" and v["value"] == head for v in b["environment"]["environmentVariables"])}
-        build = next((by_id[key] for key in ids if key in by_id), None)
-        remaining = deadline - time.monotonic()
-        if remaining <= 0 or (build and build["buildStatus"] != "IN_PROGRESS"):
-            return build
-        time.sleep(min(10, remaining))
-
-
-def build_result() -> dict:
-    head = env["AI_HEAD"]
-    result = {"status": "unverified", "head": None, "summary": "No work head recorded.",
-              "first_error": None, "log_ref": None}
-    if not head:
-        return result
-    build = find_build(head)
-    if not build:
-        return {**result, "summary": f"No CodeBuild build for {head}."}
-    status = build["buildStatus"]
-    tested = next((v["value"] for v in build.get("exportedEnvironmentVariables", [])
-                   if v["name"] == "TESTED_HEAD"), None)
-    error = next((c["message"] for p in build.get("phases", []) if p.get("phaseStatus") == "FAILED"
-                  for c in p.get("contexts", []) if c.get("message")), None)
-    result.update(head=tested, summary=f"CodeBuild {build['id']}: {status}", first_error=error,
-                  log_ref=build.get("logs", {}).get("deepLink"))
-    if tested != head:
-        result["summary"] += f". Checkout does not verify {head}."
-    elif status in ("SUCCEEDED", "FAILED"):
-        _, api, headers = github(credential())
-        if current_head(api, headers) != head:
-            result["summary"] += ". The attempt branch moved."
-        else:
-            result["status"] = "passed" if status == "SUCCEEDED" else "failed"
-    return result
-
-
-def codebuild() -> None:
-    try:
-        result = build_result()
-    except (ClientError, requests.RequestException) as error:
-        result = {"status": "unverified", "head": None, "summary": "Could not verify the CodeBuild result.",
-                  "first_error": str(error), "log_ref": None}
-    key = ["checks", env["AI_TASK"], int(env["AI_ATTEMPT"]), env["AI_CHECK"]]
-    write_entry(env["RUN_ID"], key, result, env=env)
-
-
 if __name__ == "__main__":
-    if env["AI_CONNECTION"] == "codebuild":
-        codebuild()
-    else:
-        actions = {"draft_pr": draft_pr, "notify": notify, "ticket_in": ticket_in, "ticket_out": ticket_out}
-        actions[env["AI_CONNECTION"]](credential())
+    actions = {"draft_pr": draft_pr, "notify": notify, "ticket_in": ticket_in, "ticket_out": ticket_out}
+    actions[env["AI_CONNECTION"]](credential())

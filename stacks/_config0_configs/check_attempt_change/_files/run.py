@@ -12,6 +12,8 @@ def run(stackargs):
     group = stack.get_resource(match={"_id": stack.attempt_group_id},
                                must_be_one=True, overlay_tfstate=False)[0]
     entry = next(item for item in group["attempts"] if item["attempt"] == stack.attempt)
+    if entry.get("outcome") == "failed":
+        return stack.get_results()
     # The daemon records the merge base, not the previous attempt's head.
     diff = entry["work"].get("diff_range") or {}
     head = diff.get("head")

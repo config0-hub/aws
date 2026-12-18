@@ -74,8 +74,15 @@ def run(stackargs):
     if stack.answer_wait_seconds <= 0:
         raise ValueError(f"answer_wait_seconds must be positive, got {stack.answer_wait_seconds}")
 
+    interactive = stack.interactive
+    if interactive == "yes":
+        group = stack.get_resource(match={"_id": stack.attempt_group_id}, must_be_one=True, overlay_tfstate=False)[0]
+        item = next(entry for entry in group["attempts"] if entry["attempt"] == stack.attempt)
+        if item.get("outcome") == "failed" and item["failed_check"]["check"] == "build":
+            interactive = "no"
+
     overide_values = {
-        "interactive": stack.interactive,
+        "interactive": interactive,
         "answer_wait_seconds": stack.answer_wait_seconds,
     }
     if stack.get_attr("threshold") is not None:

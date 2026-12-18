@@ -8,7 +8,6 @@ def run(stackargs):
     stack.parse.add_required(key="task_name", types="str")
     stack.parse.add_required(key="build_check_name", types="str")
     stack.parse.add_required(key="check_name", types="str")
-    stack.parse.add_required(key="s3_bucket_output", types="str")
     stack.parse.add_required(key="hostname", types="str")
     stack.parse.add_required(key="install_name", types="str")
     stack.parse.add_required(key="action_path", types="str")
@@ -36,13 +35,14 @@ def run(stackargs):
             "first_error": None, "log_ref": None})
         return stack.get_results()
 
-    # The SSM host has the workspace transfer URLs, not the CI bucket credentials.
+    # The build saved the app under the accepted work call's artifact prefix.
+    artifact = f"{item['work']['artifact_prefix']}{head}/app.pyz"
     workspace = stack.random_id(size=10)
     package = stack.get_locked_asset(execgroup=stack.application.name)
     if not package:
         raise ValueError("No lock for the build-story execution group")
     stack.story.run(display=True, timeout=120, human_description="Stage the accepted build in the host workspace",
-                    env_vars={"AI_STAGE_BUCKET": stack.s3_bucket_output, "AI_HEAD": head, "AI_WORKSPACE": workspace})
+                    env_vars={"AI_ARTIFACT": artifact, "AI_WORKSPACE": workspace})
     host = stack.add_groups_to_host(hostname=stack.hostname, install_name=stack.install_name,
                                     groups=[package], workspace_id=workspace, display=True,
                                     human_description="Run the user story on the accepted build",

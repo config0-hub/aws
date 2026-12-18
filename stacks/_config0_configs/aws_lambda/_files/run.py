@@ -57,6 +57,10 @@ def run(stackargs):
                              tags="tfvar,db",
                              types="str")
 
+    stack.parse.add_optional(key="manage_log_group",
+                             tags="tfvar",
+                             types="bool")
+
     stack.parse.add_optional(key="policy_template_hash",
                              tags="tfvar",
                              types="str")

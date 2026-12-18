@@ -77,6 +77,8 @@ def run(stackargs):
     if group["attempt"] != stack.attempt or group["name"] != stack.task_name:
         raise ValueError("Browser check does not match the task and current attempt")
     entry = next(item for item in group["attempts"] if item["attempt"] == stack.attempt)
+    if entry.get("outcome") == "failed":
+        return stack.get_results()
     head = (entry["work"].get("diff_range") or {}).get("head")
     locked = stack.get_locked_asset(shelloutconfig=stack.checker.asset)
     if not locked:

@@ -31,6 +31,12 @@ variable "lambda_name" {
   type        = string
 }
 
+variable "manage_log_group" {
+  description = "Create a separate log group for this function instead of using the Lambda default"
+  type        = bool
+  default     = false
+}
+
 variable "handler" {
   description = "Lambda function handler entry point"
   type        = string

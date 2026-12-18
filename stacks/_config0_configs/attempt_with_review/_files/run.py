@@ -64,7 +64,9 @@ def _insert_checks(stack, attempt, checks):
                 for label, entry in stack.get_substack_catalogue().items()
                 if label not in ("agent_call", "agent_ask")}
     names = []
-    for check in checks:
+    build = "config0-hub:::aws::check_build"
+    # The build settles before even a browser check can submit a model call.
+    for check in sorted(checks, key=lambda item: not isinstance(item, dict) or item.get("stack") != build):
         if not isinstance(check, dict) or check.keys() - {"check_name", "stack", "arguments"}:
             raise ValueError("each check takes check_name, stack and optional arguments")
         name = check.get("check_name")
@@ -77,6 +79,9 @@ def _insert_checks(stack, attempt, checks):
         arguments = check.get("arguments", {})
         if not isinstance(arguments, dict) or arguments.keys() & {*attempt, "task_name", "check_name"}:
             raise ValueError(f"check {name!r}: arguments must be an object without attempt, task or check identity")
+        if child == build:
+            arguments = {**arguments, "repository_url": stack.repository_url,
+                         "repository_credential_set_name": stack.repository_credential_set_name}
         children[child].insert(display=True,
                                arguments={**arguments, **attempt, "task_name": stack.task_name, "check_name": name},
                                human_description=f"Check {name} of attempt {stack.attempt}")
@@ -230,7 +235,7 @@ def run(stackargs):
     stack.add_substack("config0-hub:::aws::check_app_code")
     stack.add_substack("config0-hub:::aws::zeeter_check")
     stack.add_substack("config0-hub:::aws::check_browser")
-    stack.add_substack("config0-hub:::aws::check_codebuild")
+    stack.add_substack("config0-hub:::aws::check_build")
 
     stack.init_variables()
     stack.init_substacks()

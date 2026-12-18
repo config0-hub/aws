@@ -13,7 +13,8 @@ def _will_ask(stack):
     if item.get("question"):
         return not item.get("answer")
     if item.get("outcome") == "failed":
-        return stack.interactive == "yes" and n < group["max_attempts"]
+        return (stack.interactive == "yes" and n < group["max_attempts"]
+                and item["failed_check"]["check"] != "build")
     if item.get("outcome") != "succeeded":
         raise ValueError(f"No work outcome for attempt {n}")
     if stack.get_attr("threshold") is None:

@@ -19,7 +19,8 @@ def stage() -> None:
                           aws_access_key_id=env["CONFIG0_TARGET_AWS_ACCESS_KEY_ID"],
                           aws_secret_access_key=env["CONFIG0_TARGET_AWS_SECRET_ACCESS_KEY"],
                           aws_session_token=env["CONFIG0_TARGET_AWS_SESSION_TOKEN"])
-    artifact = target.get_object(Bucket=env["AI_STAGE_BUCKET"], Key=f"{env['AI_HEAD']}/app.pyz")
+    bucket, key = env["AI_ARTIFACT"].removeprefix("s3://").split("/", 1)
+    artifact = target.get_object(Bucket=bucket, Key=key)
     archive = BytesIO()
     with ZipFile(archive, "w") as workspace:
         workspace.writestr("app.pyz", artifact["Body"].read())
@@ -56,7 +57,7 @@ def collect() -> None:
 
 
 if __name__ == "__main__":
-    if "AI_STAGE_BUCKET" in env:
+    if "AI_ARTIFACT" in env:
         stage()
     else:
         collect()

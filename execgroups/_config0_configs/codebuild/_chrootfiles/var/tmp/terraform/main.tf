@@ -2,6 +2,11 @@
 # the community module (CON-101, decided 2026-10-17).
 data "aws_caller_identity" "current" {}
 
+resource "aws_cloudwatch_log_group" "build" {
+  name_prefix = "codebuild/${var.codebuild_name}/logs-"
+  tags        = merge(var.cloud_tags, { Product = "codebuild" })
+}
+
 locals {
   # The aws_codebuild stack renders the buildspec and passes it base64-encoded.
   # Three placeholders are filled here because their values are only known to
@@ -38,12 +43,11 @@ locals {
       {
         Effect = "Allow"
         Action = [
-          "logs:CreateLogGroup",
           "logs:CreateLogStream",
           "logs:PutLogEvents"
         ]
         Resource = [
-          "arn:aws:logs:*:${data.aws_caller_identity.current.account_id}:log-group:codebuild/${var.codebuild_name}/logs:*"
+          "${aws_cloudwatch_log_group.build.arn}:*"
         ]
       },
       {
@@ -115,7 +119,7 @@ module "codebuild" {
 
   logs_config = {
     cloudwatch_logs = {
-      group_name  = "codebuild/${var.codebuild_name}/logs"
+      group_name  = aws_cloudwatch_log_group.build.name
       stream_name = "codebuild/${var.codebuild_name}/stream"
     }
     s3_logs = {

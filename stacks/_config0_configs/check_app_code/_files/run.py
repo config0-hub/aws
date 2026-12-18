@@ -17,13 +17,15 @@ def run(stackargs):
     stack.init_variables()
     stack.init_scripts()
 
-    server = stack.get_resource(resource_type="server", hostname=stack.hostname,
-                                must_be_one=True, overlay_tfstate=False)[0]
     group = stack.get_resource(match={"_id": stack.attempt_group_id, "run_id": stack.run_id,
                                       "name": stack.task_name}, must_be_one=True, overlay_tfstate=False)[0]
     if group["attempt"] != stack.attempt or group["status"] != "in_progress":
         raise ValueError(f"Attempt {stack.attempt} is not in progress")
     item = next(entry for entry in group["attempts"] if entry["attempt"] == stack.attempt)
+    if item.get("outcome") == "failed":
+        return stack.get_results()
+    server = stack.get_resource(resource_type="server", hostname=stack.hostname,
+                                must_be_one=True, overlay_tfstate=False)[0]
     change = item["work"].get("diff_range") or {}
     locked = stack.get_locked_asset(shelloutconfig=stack.checker.asset)
     if not locked:

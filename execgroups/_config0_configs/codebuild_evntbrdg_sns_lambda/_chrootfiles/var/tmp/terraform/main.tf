@@ -49,9 +49,19 @@ resource "aws_cloudwatch_event_rule" "builds" {
   event_pattern = jsonencode({
     source      = ["aws.codebuild"]
     detail-type = ["CodeBuild Build State Change"]
-    detail = {
-      "build-status" = ["STOPPED", "FAILED", "SUCCEEDED"]
-    }
+    detail = merge(
+      {
+        "build-status" = (var.initiator == null
+          ? ["STOPPED", "FAILED", "SUCCEEDED"]
+          : ["STOPPED", "FAILED", "FAULT", "TIMED_OUT", "SUCCEEDED"]
+        )
+      },
+      var.initiator == null ? {} : {
+        "additional-information" = {
+          initiator = [var.initiator]
+        }
+      }
+    )
   })
   tags = var.cloud_tags
 }

@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""Write the settled build's evidence. A failed build ends this attempt, not the group."""
+
+import json
+from os import environ as env
+
+from config0_publisher.resource.aws_executor import AWSAsyncExecutor
+from config0_qhost_client import QHostClient
+from config0_stack_runtime import ATTEMPT_GROUP_RESOURCE_TYPE
+from config0_stack_runtime.run_store import write_entry
+
+
+def _build_result() -> dict:
+    # Finalize saves the engine result in invocation history before clearing a successful done marker.
+    execution = env["AI_EXECUTION"]
+    executor = AWSAsyncExecutor(execution, env["TMP_BUCKET"], int(env["AI_TIMEOUT"]))
+    last = executor.get_last_invocation() or {}
+    status = last.get("result") or {}
+    result = status.get("results") or {}
+    steps = result.get("steps") or []
+    output = steps[-1].get("output", "") if steps else ""
+    lines = iter(output.splitlines())
+    marker = "CONFIG0_BUILD_HEAD="
+    head = next((line.removeprefix(marker) for line in lines if line.startswith(marker)), None)
+    if not status.get("done") or result.get("trigger_id") != execution:
+        error = "The build order left no matching engine result."
+    elif result.get("status") != "succeeded":
+        diagnostic = "\n".join(lines) if head else output
+        error = diagnostic.strip()[-4000:] or result.get("error") or "Build failed without output."
+    elif not head or head != env["AI_HEAD"]:
+        error = f"The build checkout {head} does not verify work head {env['AI_HEAD']}."
+    else:
+        error = None
+    return {"status": "failed" if error else "passed", "head": head,
+            "summary": f"Build of {env['AI_HEAD']} {'failed' if error else 'passed'}.", "first_error": error,
+            "log_ref": f"{env['QHOST_URL'].rstrip('/')}/api/v1/orders/{env['RUN_ID']}/{env['AI_BUILD_ORDER']}/logs"}
+
+
+def _fail_attempt(task: str, attempt: int, reason: str) -> None:
+    client = QHostClient.from_run_token(env["QHOST_URL"], env["QHOST_JWT_TOKEN"])
+    row = client.get_resource(client.owner_id, env["AI_GROUP"])
+    if not row or row["resource_type"] != ATTEMPT_GROUP_RESOURCE_TYPE:
+        raise ValueError(f"No attempt group {env['AI_GROUP']}")
+    group = row["data"]
+    if (group["run_id"], group["name"], group["attempt"], group["status"]) != (env["RUN_ID"], task, attempt, "in_progress"):
+        raise ValueError(f"{task} attempt {attempt} is not in progress in this run")
+    item = next(entry for entry in group["attempts"] if entry["attempt"] == attempt)
+    if item["work"]["diff_range"]["head"] != env["AI_HEAD"]:
+        raise ValueError("The work head changed before the build was recorded")
+    failure = {"check": "build", "reason": reason}
+    item.update(outcome="failed", failed_check=failure)
+    written = client.compare_and_set_resource(
+        client.owner_id, {"_id": row["_id"], "resource_type": row["resource_type"], "data": group},
+        expected_updated_at=row["updated_at"], actor_owner_id=None)
+    if not written or written["data"]["status"] != "in_progress" or written["data"]["attempt"] != attempt:
+        raise RuntimeError(f"Attempt group {row['_id']} moved while recording the failed build")
+    saved = next(entry for entry in written["data"]["attempts"] if entry["attempt"] == attempt)
+    if saved.get("outcome") != "failed" or saved.get("failed_check") != failure:
+        raise RuntimeError(f"QHost did not record the failed build of {task} attempt {attempt}")
+
+
+if __name__ == "__main__":
+    path = json.loads(env["AI_CHECK_PATH"])
+    result = _build_result()
+    write_entry(env["RUN_ID"], path, result, env=env)
+    if result["status"] == "failed":
+        _fail_attempt(path[1], path[2], result["first_error"])

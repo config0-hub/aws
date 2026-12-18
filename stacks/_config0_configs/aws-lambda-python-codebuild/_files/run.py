@@ -44,6 +44,7 @@ def run(stackargs):
 
     stack.parse.add_optional(key="lambda_layers")
     stack.parse.add_optional(key="policy_template_hash")
+    stack.parse.add_optional(key="manage_log_group", types="bool")
 
     stack.parse.add_optional(key="aws_default_region",
                              default="us-east-1")
@@ -181,6 +182,9 @@ def run(stackargs):
         "lambda_timeout": stack.lambda_timeout,
         "aws_default_region": stack.aws_default_region
     }
+
+    if stack.get_attr("manage_log_group"):
+        arguments["manage_log_group"] = stack.manage_log_group
 
     if stack.get_attr("policy_template_hash"):
         arguments["policy_template_hash"] = stack.policy_template_hash
