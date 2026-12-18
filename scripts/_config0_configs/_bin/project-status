@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Read another project's schedules and exact run. Never wait on a foreign order."""
+
+from collections import defaultdict
+from hashlib import sha256
+import json
+from os import environ as env
+import time
+
+from config0_commons.util.schedule_status import armed_pending
+from config0_qhost_client import QHostClient
+from config0_stack_runtime.run_store import write_entry
+
+
+FAILED = {"failed", "timed_out"}
+
+
+def _jobs(rows: list[dict]) -> tuple[list[dict], list[dict], dict[str, str]]:
+    ignored = {row["schedule_id"] for row in rows if any(row["schedule_data"].get(tag) for tag in (
+        "destroy_anchor", "replay_instruction", "sequencer_ignore", "destroy_single_resource"))}
+    groups = defaultdict(list)
+    schedules = []
+    for row in rows:
+        if row["schedule_id"] in ignored:
+            continue
+        data = row["schedule_data"]
+        groups[row["schedule_id"]].append(row)
+        schedules.append({"schedule_id": row["schedule_id"], "sched_name": data["sched_name"], "job": data["job"],
+                          "status": row["status"], "dependencies": data["dependencies"], "retries": data["retries"],
+                          "skipped": bool(data.get("skipped"))})
+
+    # As in the sequencer, a completed job does not clear an armed sibling.
+    failed = {}
+    completed = set()
+    states = {}
+    for schedule_id, jobs in groups.items():
+        name = jobs[0]["schedule_data"]["sched_name"]
+        failures = [j["schedule_data"]["job"] for j in jobs if j["status"] in FAILED]
+        if failures:
+            failed[name] = failures
+            states[schedule_id] = "failed"
+        elif any(j["status"] == "in_progress" or armed_pending(j) for j in jobs):
+            states[schedule_id] = "pending"
+        elif any(j["status"] == "completed" for j in jobs):
+            completed.add(name)
+            states[schedule_id] = "completed"
+        else:
+            states[schedule_id] = "pending"
+
+    blocked = []
+    for schedule_id, jobs in groups.items():
+        for row in jobs:
+            if not armed_pending(row):
+                continue
+            data = row["schedule_data"]
+            name = data["sched_name"]
+            missing = failed.get(name) or [dep for dep in data["dependencies"] if dep not in completed]
+            if missing:
+                blocked.append({"schedule_id": schedule_id, "sched_name": name, "job": data["job"], "blocked_by": missing})
+
+    # Only a failed dependency strands later groups. A live dependency can still clear.
+    stranded = set(failed)
+    while True:
+        before = len(stranded)
+        for item in blocked:
+            if item["sched_name"] not in stranded and stranded.intersection(item["blocked_by"]):
+                stranded.add(item["sched_name"])
+                states[item["schedule_id"]] = "blocked"
+        if len(stranded) == before:
+            return schedules, blocked, states
+
+
+def _read_run(client: QHostClient, project: str, run: str) -> dict:
+    doc = client.get_run(client.owner_id, run)
+    if doc["project_id"] != project or doc["run_id"] != run or not doc["schedule_id"]:
+        raise ValueError(f"Run {run} does not identify a schedule of project {project}")
+    if doc["status"] not in FAILED | {"completed", "in_progress"}:
+        raise ValueError(f"Unknown status for project {project}, run {run}: {doc['status']}")
+    return doc
+
+
+def _snapshot(client: QHostClient, project: str, run: str) -> tuple[dict, dict, dict[str, str], bool]:
+    rows = client.list_schedules(client.owner_id, project_id=project)
+    summaries = client.list_runs(client.owner_id, project_id=project)
+    if any(row["project_id"] != project for row in rows + summaries):
+        raise ValueError(f"Schedule or run does not belong to project {project}")
+    doc = _read_run(client, project, run)
+    schedules, blocked, states = _jobs(rows)
+    runs = [{key: row[key] for key in ("run_id", "schedule_id", "status", "closed_at")} for row in summaries]
+    matching = [row["schedule_id"] for row in runs if row["run_id"] == run]
+    if matching != [doc["schedule_id"]]:
+        raise ValueError(f"No matching schedule for project {project}, run {run}")
+    answer = {"project_id": project, "run_id": run, "status": doc["status"], "closed_at": doc["closed_at"],
+              "close_reason": doc["run_data"]["rendered"]["close_reason"] if doc["closed_at"] else None,
+              "schedules": schedules, "runs": runs, "blocked": blocked}
+    return answer, doc, states, not rows
+
+
+def _settled(client: QHostClient | None, answer: dict, doc: dict, states: dict[str, str]) -> bool:
+    if not answer["closed_at"] or answer["status"] == "in_progress" or doc["schedule_id"] not in states:
+        return False
+    if "pending" in states.values() or any(row["status"] == "in_progress" for row in answer["schedules"]):
+        return False
+    by_schedule = defaultdict(list)
+    for row in answer["runs"]:
+        if row["schedule_id"] in states:
+            if not row["closed_at"] or row["status"] == "in_progress":
+                return False
+            by_schedule[row["schedule_id"]].append(row)
+    for schedule, state in states.items():
+        if state == "blocked":
+            continue
+        if schedule == doc["schedule_id"]:
+            current = doc
+        else:
+            # A timestamp alone cannot select between two runs of the same schedule.
+            if len(by_schedule[schedule]) != 1:
+                return False
+            current = by_schedule[schedule][0]
+            if client is not None:
+                document = _read_run(client, answer["project_id"], current["run_id"])
+                if any(document[key] != value for key, value in current.items()):
+                    raise ValueError(f"Run {current['run_id']} changed after close")
+        if current["schedule_id"] != schedule or not current["closed_at"]:
+            return False
+        if state == "completed" and current["status"] != "completed":
+            return False
+        if state == "failed" and current["status"] not in FAILED:
+            return False
+    return True
+
+
+def _removed(client: QHostClient, path: list, doc: dict, swept: bool) -> bool:
+    if not doc["closed_at"] or doc["status"] == "in_progress":
+        return False
+    last = doc
+    cleanup = doc["run_data"].get("metadata", {}).get("remove", {}).get("gitops_cleanup_run_id")
+    if doc["status"] == "completed" and cleanup:
+        internal = sha256(f"project.{client.owner_id}.c0-gitops-cleanup".encode()).hexdigest()
+        last = _read_run(client, internal, cleanup)
+        if not last["closed_at"] or last["status"] == "in_progress":
+            return False
+    if last["status"] == "completed" and not swept:
+        return False
+    result = {"project_id": doc["project_id"], "run_id": doc["run_id"], "gitops_cleanup_run_id": cleanup,
+              "status": last["status"], "project_status": "deleted" if last["status"] == "completed" else "remove_failed",
+              "close_reason": last["run_data"]["rendered"]["close_reason"]}
+    write_entry(env["RUN_ID"], [*path, "remove"], result, env=env)
+    if last["status"] in FAILED:
+        raise RuntimeError(f"Removal of project {doc['project_id']} stopped at run {last['run_id']}: {result['close_reason']}")
+    return True
+
+
+def _wait(client: QHostClient) -> None:
+    path = json.loads(env["PROJECT_PATH"])
+    action = env["PROJECT_ACTION"]
+    entries = client.list_resources(client.owner_id, resource_type="run_store", match={
+        "run_id": env["RUN_ID"], "path_index": {str(i): part for i, part in enumerate(path)}})
+    saved = {tuple(row["data"]["path"]): row["data"]["value"] for row in entries}
+    target = json.loads(env["PROJECT_REQUEST"]) if action == "status" else saved[(*path, action)]
+    project, run = target["project_id"], target["run_id"]
+    launch, = client.list_resources(client.owner_id, resource_type="schedule_vars", schedule_id=env["SCHEDULE_ID"])
+    data = launch["data"]
+    targets = data["arguments"].get("project_status")
+    if ("run_id" in data or data["owner_id"] != client.owner_id or data["schedule_id"] != env["SCHEDULE_ID"]
+            or not isinstance(targets, list) or project not in targets):
+        raise PermissionError(f"The launch did not list project {project} for status")
+    removing = action == "remove"
+    if removing and target.get("project_status") == "deleted":
+        return
+    key = [*path, {"remove": "destroy", "replay": "replay_status"}.get(action, "status")]
+    previous = saved.get(tuple(key))
+    if previous and (previous["project_id"], previous["run_id"]) != (project, run):
+        raise ValueError(f"A different project or run already used {key}")
+    if not removing and previous and previous["closed_at"]:
+        if action == "replay" and previous["status"] == "completed":
+            return
+        # Reuse the last pass's closed documents without a second status field.
+        named, = [row for row in previous["runs"] if row["run_id"] == run]
+        _, _, groups = _jobs([{**row, "schedule_data": row} for row in previous["schedules"]])
+        if _settled(None, previous, named, groups):
+            return
+    deadline = int(env["PROJECT_DEADLINE"])
+    until = min(deadline, time.time() + 420)
+    while time.time() < until:
+        answer, doc, states, swept = _snapshot(client, project, run)
+        write_entry(env["RUN_ID"], key, answer, env=env)
+        if time.time() >= deadline:
+            break
+        if removing:
+            if _removed(client, path, doc, swept):
+                return
+        elif action == "replay":
+            # A Replay is not a create group. Only the exact Replay run can clear this wait.
+            if answer["closed_at"] and answer["status"] in FAILED:
+                raise RuntimeError(f"Replay of project {project} failed in run {run}: {answer['close_reason']}")
+            if answer["closed_at"] and answer["status"] == "completed":
+                return
+        elif _settled(client, answer, doc, states):
+            return
+        remaining = until - time.time()
+        if remaining > 0:
+            time.sleep(min(15, remaining))
+    if env["PROJECT_LAST"] == "1" or time.time() >= deadline:
+        raise TimeoutError(f"Could not confirm {action} for project {project}, run {run}")
+
+
+if __name__ == "__main__":
+    _wait(QHostClient.from_run_token(env["QHOST_URL"], env["QHOST_JWT_TOKEN"]))

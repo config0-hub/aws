@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""Save the accepted drift request. Its pipeline record identifies the dispatched run."""
+
+import json
+from os import environ as env
+import time
+
+import httpx
+
+from config0_qhost_client import QHostClient
+from config0_stack_runtime.run_store import write_entry
+
+
+if __name__ == "__main__":
+    request = json.loads(env["PROJECT_REQUEST"])
+    run = env["RUN_ID"]
+    request["request_id"] = f"{run}-{env['QUEUE_ID']}"
+    deadline = min(int(env["PROJECT_DEADLINE"]), time.time() + 420)
+    while (remaining := deadline - time.time()) > 0:
+        try:
+            response = httpx.post(
+                f"{env['SAAS_CALLBACK_URL'].rstrip('/')}/api/v1/gitops/pipeline/run",
+                headers={"Authorization": f"Bearer {env['SAAS_JWT_TOKEN']}"},
+                params={"run_id": run, "queue_id": env["QUEUE_ID"]}, json=request, timeout=min(310, remaining),
+            )
+        except httpx.TransportError as exc:
+            print(f"No drift reply for {request['project_id']}. Retrying this order: {exc}")
+            time.sleep(max(0, min(15, deadline - time.time())))
+            continue
+        if response.status_code == 409 and response.json().get("detail") == "project_order_start_unresolved":
+            time.sleep(max(0, min(15, deadline - time.time())))
+            continue
+        response.raise_for_status()
+        answer = response.json()
+        client = QHostClient.from_run_token(env["QHOST_URL"], env["QHOST_JWT_TOKEN"])
+        record = client.get_resource(client.owner_id, answer["run_record_id"])
+        if not record or record["resource_type"] != "pipeline_run" or record["_id"] != answer["run_record_id"]:
+            raise ValueError(f"No pipeline run record {answer['run_record_id']}")
+        data = record["data"]
+        if (answer["request_id"] != request["request_id"] or answer["action"] != "drift" or data["action"] != "drift"
+                or answer["project_id"] != request["project_id"] or data["project_id"] != answer["project_id"]
+                or data["order_id"] != answer["order_id"] or not data["dispatch_project_id"] or not data["run_id"]):
+            raise ValueError(f"No matching drift run for {request['project_id']}")
+        write_entry(run, [*json.loads(env["PROJECT_PATH"]), "drift"], answer, env=env)
+        break
+    else:
+        raise TimeoutError(f"No drift reply for {request['project_id']}")
