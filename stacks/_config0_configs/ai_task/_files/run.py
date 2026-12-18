@@ -298,9 +298,16 @@ def run(stackargs):
 
     _check_calls(stack)
 
+    brief = stack.task
+    if stack.get_attr("final_judge_task"):
+        # Judges read the author's request on every attempt, never the builder's private instructions.
+        stack.run_store.set(["work_task", stack.task_name], stack.task)
+        private = stack.run_store.get(["builder_instructions", stack.task_name])
+        if private:
+            brief += "\n" + private
     group = stack.create_attempt_group(task=stack.task_name,
                                        max_attempts=stack.max_attempts,
-                                       brief=stack.task)
+                                       brief=brief)
 
     attempt_arguments = {key: stack.get_attr(key) for key in ATTEMPT_ARGUMENTS
                          if stack.get_attr(key) is not None}

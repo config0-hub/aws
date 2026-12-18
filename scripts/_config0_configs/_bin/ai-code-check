@@ -13,6 +13,7 @@ def check_sheet() -> dict:
     """Choose fresh inputs after the push. Only the child imports the submitted module."""
     import json
     import secrets
+    import shlex
     import subprocess
     import sys
 
@@ -37,15 +38,17 @@ sheet.set(cell, formula)
 getattr(sheet, method)(*args)
 out.write(sheet.text(target))
 '''
+    command = [sys.executable, '-I', '-B', '-c', probe]
     for rule, cell, formula, method, args, target, expected in cases:
-        observed = subprocess.run([sys.executable, '-I', '-B', '-c', probe], text=True, errors='replace',
-                                  input=json.dumps([cell, formula, method, args, target]), capture_output=True)
+        data = json.dumps([cell, formula, method, args, target])
+        observed = subprocess.run(command, text=True, errors='replace', input=data, capture_output=True)
         if observed.returncode or observed.stdout != expected:
             actual = (f'exit {observed.returncode}: {observed.stderr[-300:]}' if observed.returncode
                       else repr(observed.stdout[:300]))
             error = (f'{rule}: set({cell!r}, {formula!r}); {method}{tuple(args)!r}; text({target!r}) '
                      f'expected {expected!r}, actual {actual}')
-            return {'errors': [error]}
+            return {'errors': [f"{error}\nWorking directory: . (checkout root). Command: "
+                               f"printf %s {shlex.quote(data)} | {shlex.join(command)}"]}
     return {'errors': [], 'summary': 'Independent range deletion and copy passed.'}
 
 
@@ -53,20 +56,30 @@ def check(mode: str, prepared: str) -> dict:
     """Run in the disposable checkout on the server, never as the daemon user."""
     from pathlib import Path
     import re
+    import shlex
     import subprocess
 
     errors = []
 
-    def run(repair: str, *args: str, timeout: int | None = None) -> str:
+    def run(repair: str, *args: str, timeout: int | None = None) -> None:
         if timeout:
             args = ("timeout", "--kill-after=5s", f"{timeout}s", *args)
         result = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, text=True, errors="replace")
-        if timeout and result.returncode in (124, -9):
-            errors.append(f"{repair}: timed out after {timeout}s. Stop any servers or other processes you started.")
-        elif result.returncode:
-            errors.append(f"{repair}: {result.stdout.strip()[:500]}")
-        return result.stdout
+        invocation = f"Working directory: . (checkout root). Command: {shlex.join(args)}"
+        if result.returncode:
+            diagnostic = result.stdout.strip()
+            failure = re.search(r'(?m)^[ \t]*not ok ', diagnostic)
+            detail = diagnostic[failure.start():][:500] if failure else diagnostic[-500:]
+            if timeout and result.returncode in (124, -9):
+                errors.append(f"Command timed out after {timeout}s. Stop any servers or other processes you started. "
+                              f"{invocation}\n{detail}")
+            else:
+                errors.append(f"{repair}. {invocation}\nexit {result.returncode}: {detail}")
+        elif '--test' in args and not any(
+                line.startswith('# pass ') and line.split()[-1].isdigit() and int(line.split()[-1]) > 0
+                for line in result.stdout.splitlines()):
+            errors.append(f"node --test must run at least one passing test. {invocation}")
 
     formatter = ['/opt/zeeter/node_modules/.bin/prettier', '--no-config', '--no-editorconfig', '--ignore-path', '/dev/null']
     types = ['/opt/zeeter/node_modules/.bin/tsc', '--allowJs', '--checkJs', '--strict', '--noEmit',
@@ -128,20 +141,15 @@ for (const path of client) {
         errors.append("Add Node tests under test/ named *.test.js or *.test.mjs.")
     else:
         # Force the process group to exit on timeout. Node's --test-force-exit reports a leaked server as a pass.
-        before = len(errors)
-        output = run("Fix the failing node --test case", "node", "--test", "--test-timeout=60000",
-                     "--test-reporter=tap", *tests, timeout=60)
-        if len(errors) == before and not any(
-                line.startswith('# pass ') and line.split()[-1].isdigit() and int(line.split()[-1]) > 0
-                for line in output.splitlines()):
-            errors.append("node --test must run at least one passing test.")
+        run("Fix the failing node --test case", "node", "--test", "--test-timeout=60000",
+            "--test-reporter=tap", *tests, timeout=60)
     if mode == 'repair' and needs_format:
         # Apply automatic fixes only in the disposable copy. Keep the pushed head
         # red and give the builder the exact command that repaired formatting.
         before = len(errors)
         run('Fix the syntax before formatting', *formatter, '--write', *sources)
         if len(errors) == before:
-            errors[0] = 'Formatting fixed in the check copy. Apply /opt/zeeter/node_modules/.bin/prettier --no-config --write . on the branch.'
+            errors[0] += '\nFormatting fixed in the check copy. Apply ' + shlex.join([*formatter, '--write', *sources])
     return {'errors': errors[:8]}
 
 
@@ -218,7 +226,7 @@ def result(expected: str, command_id: str | None, report: dict) -> dict:
         return {'status': 'unverified', 'head': head, 'summary': message, 'first_error': message, 'log_ref': command_id}
     return {'status': 'failed' if errors else 'passed', 'head': head, 'log_ref': command_id,
             **({'existing_test_diff': report['existing_test_diff']} if 'existing_test_diff' in report else {}),
-            'summary': '\n'.join(errors)[:2000] or report.get('summary') or 'JavaScript checks, install and Node tests passed.',
+            'summary': '\n'.join(errors) or report.get('summary') or 'JavaScript checks, install and Node tests passed.',
             'first_error': errors[0] if errors else None}
 
 

@@ -79,6 +79,7 @@ def run(stackargs):
                               human_description=f"Record the build of attempt {stack.attempt}", env_vars={
         "AI_CHECK_PATH": json.dumps(path), "AI_GROUP": stack.attempt_group_id, "AI_HEAD": head,
         "AI_BUILD_ORDER": build["queue_id"], "AI_EXECUTION": execution, "AI_TIMEOUT": str(stack.build_timeout),
+        "AI_BUILD_COMMAND": stack.build_command,
     })
     record.update(attempt)
     return stack.get_results()

@@ -124,7 +124,7 @@ variable "pi_package" {
 }
 
 variable "pi_version" {
-  description = "The pi release npm installs; the daemon's event contract is pi 0.99.x"
+  description = "The pi release npm installs; 1.10.0 is the first with openai/gpt-6.3-astra in the model catalog"
   type        = string
-  default     = "0.99.2"
+  default     = "1.10.0"
 }

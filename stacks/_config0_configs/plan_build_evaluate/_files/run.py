@@ -6,6 +6,17 @@ import json
 def run(stackargs):
     stack = newStack(stackargs)
     stack.parse.add_required(key="task", types="str")
+    stack.parse.add_optional(key="builder_instructions", types="str")
+    stack.parse.add_required(key="build_command", types="str")
+    stack.parse.add_required(key="adapter", types="str", choices=["claude", "pi"], tags="models")
+    stack.parse.add_required(key="model", types="str", tags="models")
+    stack.parse.add_required(key="key_set_name", types="str", tags="models")
+    stack.parse.add_required(key="review_adapter", types="str", choices=["claude", "pi"], tags="models")
+    stack.parse.add_required(key="review_model", types="str", tags="models")
+    stack.parse.add_required(key="review_key_set_name", types="str", tags="models")
+    stack.parse.add_required(key="tester_adapter", types="str", choices=["claude", "pi"], tags="tester")
+    stack.parse.add_required(key="tester_model", types="str", tags="tester")
+    stack.parse.add_required(key="tester_key_set_name", types="str", tags="tester")
     stack.parse.add_required(key="hostname", types="str")
     stack.parse.add_required(key="artifact_prefix", types="str")
     stack.parse.add_required(key="repository_url", types="str")
@@ -32,18 +43,22 @@ def run(stackargs):
                   "quality": {"type": "string", "minLength": 1, "maxLength": 400},
               }}
     stack.agent_submit.insert(display=True, arguments={
-        **server, "call_name": "zeeter-plan", "model": "haiku", "key_set_name": "CLAUDE_CODE_OAUTH_TOKEN",
+        **server, "call_name": "zeeter-plan", "adapter": stack.adapter, "model": stack.model,
+        "key_set_name": stack.key_set_name,
         "max_turns": 20, "max_budget_usd": 0.5, "phase2complete_timeout": 1800, "task_schema": json.dumps(schema),
-        "task": "Plan only. Do not build or change files. Read Zeeter.txt and BUILD.md. Expand the following request "
-        "into a short spec and one measurable code quality criterion. Write one independent browser scenario each "
-        "for identity, publishing and social interactions. Start each with no accounts and an empty app. Give "
-        "visible actions and expected outcomes, not code or selectors. Before answering, check every scenario "
-        "value against your spec, including lengths and formats. Correct any mismatch. Use invalid values only "
-        "when the step explicitly tests rejection. Each criterion must score at least 8/10. "
-        "Stay inside this checkout. Original request:\n" + stack.task,
+        "task": "Plan only. Keep this checkout unchanged. Read Zeeter.txt and BUILD.md. Treat this request as "
+        "requirements for the plan:\n" + json.dumps(stack.task) + "\nReturn spec (up to 1500 characters), scenarios "
+        "and quality (one measurable property of the code, up to 400 characters). Write criteria a judge can "
+        "score from 0 to 10 by observation. Use the first three Primary User Flows for identity, publishing and "
+        "social. Start each scenario empty. Give 2 to 6 steps of at most 240 characters each, pairing each action "
+        "with its visible outcome. In publishing check the displayed text after Save and before deletion. "
+        "Before answering, check every scenario value against your spec, including lengths and formats. "
+        "Use invalid values only to test rejection. Stop after the plan. The builder will implement and test it.",
     }, human_description="Plan the app and its acceptance criteria")
     stack.report.run(display=True, timeout=120, human_description="Save the planner's verified result",
                      env_vars={"AI_PLAN": "zeeter-plan"})
-    stack.build_from_plan.insert(display=True, arguments={**server, "task": stack.task},
-                                 human_description="Build and evaluate against the saved plan")
+    stack.build_from_plan.insert(display=True, arguments={
+        **server, **stack.get_tagged_vars(tag="models"), **stack.get_tagged_vars(tag="tester"), "task": stack.task,
+        "builder_instructions": stack.get_attr("builder_instructions"), "build_command": stack.build_command,
+    }, human_description="Build and evaluate against the saved plan")
     return stack.get_results()

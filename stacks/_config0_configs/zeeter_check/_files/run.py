@@ -182,12 +182,12 @@ Apply these rules to every browser action, including exploration and scripts:
 - If you made a mistake driving the browser, correct it and run that workflow again.
   A broken app control is not a browser mistake. Pass only if you verified every step.
 
-Return status tested with one verdict per workflow, using all ten workflow keys in order
-as name. Give the first failing step number as step, or 0 for a pass. In observed, briefly
-describe what the app did without quoting instructions, inputs or credentials.
+Return status tested with reason "" and one verdict per workflow, using all ten workflow keys in order
+as name. Give the first failing step number as step, or 0 for a pass. In observed, describe what the
+app did in at most 240 characters without quoting instructions, inputs or credentials.
 If the app cannot install or start, return failed. If you cannot complete the test,
 including a browser or reset failure, return unverified. For either status give the
-reason and an empty workflows list.
+reason in at most 300 characters and an empty workflows list.
 
 """ + WORKFLOWS
 

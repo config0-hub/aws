@@ -6,6 +6,18 @@ import json
 def run(stackargs):
     stack = newStack(stackargs)
     stack.parse.add_required(key="task", types="str")
+    stack.parse.add_optional(key="builder_instructions", types="str", tags="build")
+    stack.parse.add_required(key="build_command", types="str", tags="build")
+    stack.parse.add_required(key="scenarios", types="str", tags="build")
+    stack.parse.add_required(key="adapter", types="str", choices=["claude", "pi"], tags="models")
+    stack.parse.add_required(key="model", types="str", tags="models")
+    stack.parse.add_required(key="key_set_name", types="str", tags="models")
+    stack.parse.add_required(key="review_adapter", types="str", choices=["claude", "pi"], tags="models")
+    stack.parse.add_required(key="review_model", types="str", tags="models")
+    stack.parse.add_required(key="review_key_set_name", types="str", tags="models")
+    stack.parse.add_required(key="tester_adapter", types="str", choices=["claude", "pi"], tags="build")
+    stack.parse.add_required(key="tester_model", types="str", tags="build")
+    stack.parse.add_required(key="tester_key_set_name", types="str", tags="build")
     stack.parse.add_required(key="hostname", types="str")
     stack.parse.add_required(key="artifact_prefix", types="str")
     stack.parse.add_required(key="repository_url", types="str")
@@ -30,8 +42,9 @@ def run(stackargs):
     stack.checked_build.insert(display=True, arguments={
         "hostname": stack.hostname, "artifact_prefix": stack.artifact_prefix, "branch": stack.branch,
         "repository_url": stack.repository_url, "repository_credential_set_name": stack.repository_credential_set_name,
-        "task": stack.task, "check_mode": "types",
+        **stack.get_tagged_vars(tag="models"), "task": stack.task, "check_mode": "types",
+        **stack.get_tagged_vars(tag="build"),
     }, human_description="Repair the file, build the app and recheck types and tests")
-    stack.gate.run(display=True, timeout=120, human_description="Require passing types and tests on the accepted head",
-                   env_vars={"AI_TASK": "zeeter", "AI_REQUIRED": json.dumps(["code"])})
+    stack.gate.run(display=True, timeout=120, human_description="Require build, code and browser checks to pass on the accepted head",
+                   env_vars={"AI_TASK": "zeeter", "AI_REQUIRED": json.dumps(["build", "code", "scenarios"])})
     return stack.get_results()

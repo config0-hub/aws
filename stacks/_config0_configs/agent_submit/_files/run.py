@@ -171,6 +171,9 @@ def run(stackargs):
 
     overide_values = {key: stack.get_attr(key) for key in SUBMIT_KEYS if stack.get_attr(key) is not None}
     overide_values["task_schema"] = task_schema
+    limits = (f"You have {stack.max_turns} turns and {stack.max_budget_usd:g} USD. Return before either limit."
+              if stack.adapter == "claude" else f"You have {stack.max_budget_usd:g} USD. Return before the spending limit.")
+    overide_values["task"] = f"{limits}\n\n{stack.task}"
     if stack.get_attr("server_labels"):
         server_labels = json.loads(stack.server_labels)
         if not isinstance(server_labels, dict):

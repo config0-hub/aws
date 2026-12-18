@@ -48,9 +48,10 @@ REVIEW_TASK_SCHEMA = {
 # The six app workflows use these checks. The ask order needs a finding to compose the next brief.
 APP_CHECKS = ("config0-hub:::aws::check_app_code", "config0-hub:::aws::check_browser")
 APP_CHECK_RULE = (
-    "\nIf the current check is unverified, return score 0 with exactly one finding. "
-    "Name the verification problem and say it is not an app defect and needs no app change. "
-    "Do not invent app faults. Never return empty findings below the threshold."
+    "\nScore 0 for any failed or unverified required check. Give each verified failure its own finding "
+    "with the defect to repair. Name the verification problem for each unverified check. For a head "
+    "mismatch use the mismatch summary. If verification alone is missing, give one finding explaining "
+    "why this is not an app defect and needs no app change."
 )
 
 
@@ -117,6 +118,11 @@ def run(stackargs):
     2b. the wait row, over every earlier row of this attempt;
     2c. the final judge, agent_call with call review and final_judge_task,
         which reads the verdicts when its body runs after the wait row.
+
+    With judges or final_judge_task, the stack that creates the attempt group
+    must call stack.run_store.set(["work_task", task_name], public_task)
+    before inserting attempt_with_review. Save the original request without
+    private builder instructions. ai_task does this for you.
     """
 
     stack = newStack(stackargs)
@@ -240,6 +246,15 @@ def run(stackargs):
     stack.init_variables()
     stack.init_substacks()
 
+    judges = json.loads(stack.judges) if stack.get_attr("judges") else []
+    if judges or stack.get_attr("final_judge_task"):
+        path = ["work_task", stack.task_name]
+        if not stack.run_store.get(path):
+            raise ValueError(
+                f"In the stack that creates the attempt group, call stack.run_store.set({json.dumps(path)}, public_task) "
+                "before inserting attempt_with_review. Save the original request without private builder instructions."
+            )
+
     attempt = {"attempt_group_id": stack.attempt_group_id, "attempt": stack.attempt}
 
     work = {key: stack.get_attr(key) for key in CALL_ARGUMENTS if stack.get_attr(key) is not None}
@@ -253,7 +268,6 @@ def run(stackargs):
 
     checks = json.loads(stack.checks) if stack.get_attr("checks") else []
     check_names = _insert_checks(stack, attempt, checks)
-    judges = json.loads(stack.judges) if stack.get_attr("judges") else []
     if (check_names or judges) and not (stack.get_attr("review_key_set_name") and stack.get_attr("final_judge_task")):
         raise ValueError("checks and judges need review_key_set_name and final_judge_task")
 

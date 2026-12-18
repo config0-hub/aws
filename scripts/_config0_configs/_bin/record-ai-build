@@ -3,6 +3,8 @@
 
 import json
 from os import environ as env
+import re
+import shlex
 
 from config0_publisher.resource.aws_executor import AWSAsyncExecutor
 from config0_qhost_client import QHostClient
@@ -22,17 +24,24 @@ def _build_result() -> dict:
     lines = iter(output.splitlines())
     marker = "CONFIG0_BUILD_HEAD="
     head = next((line.removeprefix(marker) for line in lines if line.startswith(marker)), None)
+    command = shlex.join(["bash", "-eo", "pipefail", "-c", env["AI_BUILD_COMMAND"]])
+    invocation = f"Working directory: . (checkout root). Command: {command}"
     if not status.get("done") or result.get("trigger_id") != execution:
         error = "The build order left no matching engine result."
-    elif result.get("status") != "succeeded":
-        diagnostic = "\n".join(lines) if head else output
-        error = diagnostic.strip()[-4000:] or result.get("error") or "Build failed without output."
-    elif not head or head != env["AI_HEAD"]:
+    elif head and head != env["AI_HEAD"]:
         error = f"The build checkout {head} does not verify work head {env['AI_HEAD']}."
+    elif result.get("status") != "succeeded":
+        # A clone or credential error occurs before the checkout marker.
+        diagnostic = ("\n".join(lines) if head else output).strip()
+        failure = re.search(r"(?m)^[ \t]*(?:not ok |FAIL[: ]|FAILED |ERROR[: ])", diagnostic)
+        detail = diagnostic[failure.start():][:4000] if failure else diagnostic[-4000:]
+        error = f"{invocation}\nBuild failed: {detail or 'No command output.'}"
+    elif not head:
+        error = "The build left no checkout marker."
     else:
         error = None
     return {"status": "failed" if error else "passed", "head": head,
-            "summary": f"Build of {env['AI_HEAD']} {'failed' if error else 'passed'}.", "first_error": error,
+            "summary": f"Build of {env['AI_HEAD']} {'failed' if error else 'passed'}. {invocation}", "first_error": error,
             "log_ref": f"{env['QHOST_URL'].rstrip('/')}/api/v1/orders/{env['RUN_ID']}/{env['AI_BUILD_ORDER']}/logs"}
 
 

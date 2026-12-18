@@ -16,7 +16,7 @@ echo 'DPkg::Lock::Timeout "300";' > /etc/apt/apt.conf.d/90config0-lock-timeout
 apt-get update
 apt-get install -y curl
 
-# Node 26 from NodeSource: Claude Code needs Node 22 or later and pi 0.99 needs
+# Node 26 from NodeSource: Claude Code needs Node 22 or later and pi needs
 # 22.19 or later, and Noble's own nodejs is 18.19. NodeSource's nodejs carries npm.
 curl -fsSL https://deb.nodesource.com/setup_26.x | bash -
 apt-get install -y nodejs
