@@ -136,7 +136,9 @@ def _removed(client: QHostClient, path: list, doc: dict, swept: bool) -> bool:
     last = doc
     cleanup = doc["run_data"].get("metadata", {}).get("remove", {}).get("gitops_cleanup_run_id")
     if doc["status"] == "completed" and cleanup:
-        internal = sha256(f"project.{client.owner_id}.c0-gitops-cleanup".encode()).hexdigest()
+        # Match the SaaS API's projectlib.project_id.cleanup_project_id.
+        name = f"c0-gitops-cleanup-{doc['project_id']}".replace(" ", "_").lower()
+        internal = sha256(f"project.{client.owner_id}.{name}".encode()).hexdigest()
         last = _read_run(client, internal, cleanup)
         if not last["closed_at"] or last["status"] == "in_progress":
             return False
