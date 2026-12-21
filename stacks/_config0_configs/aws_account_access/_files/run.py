@@ -1,15 +1,11 @@
 """AWS account access grant: one IAM role for one grantee in one AWS account.
 
-One grant is one internal project, c0-access-<grant id>, and this stack runs
-once for it. The aws-account-access execgroup creates the role
-config0-access-<grant id>, trusted by config0-executor-remote for the grantee
-only until end_time, with the AWS managed policy of the grant's level attached
-and, at every level, an inline deny on Config0's Parameter Store secrets.
-The tf_executor write-back records the access_grant row after a successful
-apply, so the row's existence proves the role exists. Names and row fields
-follow the CON-11 contract (ops work-log
-2026-09-24/con-11-access-requests/contract.md, section 2b). The project destroy
-removes the role; nothing here deletes one.
+The aws-account-access execgroup attaches the managed policy for the chosen
+level and an inline deny for Config0 secrets in Parameter Store. Only
+config0-executor-remote can assume the role for the grantee before end_time.
+
+tf_executor records the access_grant after apply. Destroying the internal
+project c0-access-<grant id> removes the role. See CON-11, section 2b.
 """
 
 from datetime import datetime
@@ -31,7 +27,6 @@ def _check_grant(stack):
 
 
 def run(stackargs):
-
     stack = newStack(stackargs)
 
     stack.parse.add_required(key="grant_id",
@@ -42,8 +37,7 @@ def run(stackargs):
                              tags="tfvar",
                              types="str")
 
-    # level -> AWS managed policy; the aws-account-access execgroup's main.tf
-    # carries the policy ARN per level.
+    # Keep the choices in sync with the policy ARNs in aws-account-access/main.tf.
     stack.parse.add_required(key="level",
                              tags="tfvar",
                              types="str",
@@ -99,7 +93,6 @@ def run(stackargs):
         "stack_fqn": stack.stackargs["stack"],
     })
 
-    stack.tf_executor.insert(display=True,
-                             **tf.get())
+    stack.tf_executor.insert(display=True, **tf.get())
 
     return stack.get_results()

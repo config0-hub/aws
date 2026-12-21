@@ -1,21 +1,21 @@
 variable "aws_default_region" {
+  description = "AWS region for the EC2 key pair."
   type        = string
-  description = "The AWS region to deploy resources (e.g., eu-west-1)"
 }
 
 variable "key_name" {
+  description = "EC2 key pair name for the imported public key."
   type        = string
-  description = "Name for the AWS key pair to be created"
 }
 
 variable "public_key" {
+  description = "Base64-encoded SSH public key to register with EC2."
   type        = string
-  description = "Base64 encoded public key material to import"
   sensitive   = true
 }
 
 variable "cloud_tags" {
-  description = "Additional tags as a map"
+  description = "Additional tags for resources that support tagging."
   type        = map(string)
   default     = {}
 }

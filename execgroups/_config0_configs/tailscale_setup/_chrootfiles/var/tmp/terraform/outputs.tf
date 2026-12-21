@@ -4,5 +4,6 @@
 # No data source returns the tailnet's name, so none is output.
 
 output "tailscale_tag" {
-  value = terraform_data.policy_check.output.tailscale_tag
+  description = "Tag verified against the tailnet policy."
+  value       = terraform_data.policy_check.output.tailscale_tag
 }

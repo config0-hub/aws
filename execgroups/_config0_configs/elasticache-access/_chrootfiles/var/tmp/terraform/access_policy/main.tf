@@ -30,32 +30,32 @@
 # Every statement names the cache and the user, so the policy carries no "*".
 
 variable "level" {
-  description = "The grant's ElastiCache access level: read or read_write"
+  description = "The grant's ElastiCache access level: read or read_write."
   type        = string
 }
 
 variable "grant_id" {
-  description = "The grant id, 32 lowercase hex; names the ElastiCache user"
+  description = "Grant ID whose first 16 hexadecimal digits identify the ElastiCache user."
   type        = string
 }
 
 variable "cache_name" {
-  description = "The replication group id or serverless cache name"
+  description = "Replication group ID or serverless cache name."
   type        = string
 }
 
 variable "cache_type" {
-  description = "replication_group or serverless"
+  description = "replication_group or serverless."
   type        = string
 }
 
 variable "aws_account_id" {
-  description = "Account the cache lives in"
+  description = "Account the cache lives in."
   type        = string
 }
 
 variable "aws_default_region" {
-  description = "Region the cache lives in"
+  description = "Region the cache lives in."
   type        = string
 }
 
@@ -100,16 +100,16 @@ locals {
 }
 
 output "policy" {
-  description = "The inline permissions policy JSON for the grant's level"
+  description = "Inline IAM policy JSON for the access grant."
   value       = local.policy
 }
 
 output "cache_user_id" {
-  description = "The grant's ElastiCache user id, also its user name"
+  description = "ElastiCache user ID and username for this grant."
   value       = local.cache_user_id
 }
 
 output "access_string" {
-  description = "The ElastiCache user's access string for the grant's level"
+  description = "The ElastiCache user's access string for the grant's level."
   value       = local.access_strings[var.level]
 }

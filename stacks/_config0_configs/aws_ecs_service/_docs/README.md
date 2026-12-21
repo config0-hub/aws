@@ -1,40 +1,37 @@
-# AWS ECS Service Stack
+# ECS service on Fargate
 
-## Description
-This stack creates an AWS ECS cluster and one Fargate service running `public.ecr.aws/docker/library/nginx:stable`, one task by default, in private subnets with no public IP. ECS Exec is on: the task role carries the `ssmmessages` channel permissions, and the execution role carries `AmazonECSTaskExecutionRolePolicy`. The container logs go to a CloudWatch log group. The resource row carries `ecs_cluster` and `ecs_service`, the target fields an `ecs_access` grant takes.
+`aws_ecs_service` creates an ECS cluster and one service. By default, one task
+runs `public.ecr.aws/docker/library/nginx:stable`. Tasks have no public IP
+address. The subnets must let tasks reach the image registry, CloudWatch Logs
+and `ssmmessages`. The stack creates no load balancer.
 
-The subnets need a route to the internet (a NAT gateway) or VPC endpoints, so the task can pull the image and reach `ssmmessages`. The role names are `<ecs_cluster>-task` and `<ecs_cluster>-execution`, so `ecs_cluster` is at most 54 characters. The service has no load balancer, so it has no endpoint.
+ECS Exec is enabled. The task role opens the session channels. The execution
+role uses `AmazonECSTaskExecutionRolePolicy` to pull images and write logs.
+The resource record includes `ecs_cluster` and `ecs_service` for `ecs_access`.
 
-## Variables
+## Required arguments
 
-### Required Variables
+| Name | Purpose |
+|------|---------|
+| `ecs_cluster` | Cluster name. Allow room for the `-execution` role suffix by using at most 54 characters. |
+| `subnet_ids` | Subnet IDs for the tasks |
+| `sg_id` | Security group ID or comma-separated IDs |
 
-| Name | Description | Default |
-|------|-------------|---------|
-| subnet_ids | Subnet ID list | &nbsp; |
-| sg_id | Security group ID | &nbsp; |
-| ecs_cluster | ECS cluster name | &nbsp; |
+## Optional arguments
 
-### Optional Variables
-
-| Name | Description | Default |
-|------|-------------|---------|
-| ecs_service | ECS service name | the `ecs_cluster` value |
-| cpu | Fargate task CPU units | `256` |
-| memory | Fargate task memory in MiB | `512` |
-| desired_count | Number of tasks the service keeps running | `1` |
-| aws_default_region | Default AWS region | `eu-west-1` |
+| Name | Purpose | Default |
+|------|---------|---------|
+| `ecs_service` | Service, task family and container name | Value of `ecs_cluster` |
+| `cpu` | Fargate CPU units per task | `256` |
+| `memory` | Memory per task in MiB | `512` |
+| `desired_count` | Number of tasks to keep running | `1` |
+| `aws_default_region` | AWS region | `eu-west-1` |
 
 ## Dependencies
 
-### Substacks
-- [config0-hub:::config0_core::tf_executor](http://config0.http.redirects.s3-website-us-east-1.amazonaws.com/assets/stacks/config0-hub/tf_executor/default)
-
-### Execgroups
-- [config0-hub:::aws::ecs_service](http://config0.http.redirects.s3-website-us-east-1.amazonaws.com/assets/exec/groups/config0-hub/aws/ecs_service/default)
-
-### Scripts
-- [config0-hub:::terraform::resource_wrapper](http://config0.http.redirects.s3-website-us-east-1.amazonaws.com/assets/scripts/config0-hub/terraform/resource_wrapper/default)
+- Substack: `config0-hub:::config0_core::tf_executor`
+- Execgroup: `config0-hub:::aws::ecs_service`
+- Execgroup script: `config0-hub:::terraform::resource_wrapper`
 
 ## License
 <pre>

@@ -19,9 +19,9 @@ from config0_publisher.terraform import TFConstructor
 
 
 def run(stackargs):
+    """Declare one EC2 instance and an optional extra EBS volume."""
     import random
 
-    # instantiate authoring stack
     stack = newStack(stackargs)
 
     stack.parse.add_optional(key="subnet_ids",  # comma delimited
@@ -43,7 +43,7 @@ def run(stackargs):
                              tags="tfvar",
                              types="str")
 
-    # default is canonical
+    # Canonical publishes the default Ubuntu image.
     stack.parse.add_optional(key="ami_owner",
                              default='099720109477',
                              tags="tfvar",
@@ -54,7 +54,6 @@ def run(stackargs):
                              tags="tfvar,db",
                              types="str")
 
-    # we need to use string value for true b/c tfvar
     stack.parse.add_optional(key="associate_public_ip_address",
                              default="true",
                              tags="tfvar",
@@ -70,7 +69,7 @@ def run(stackargs):
                              tags="tfvar",
                              types="int")
 
-    # this should be b64 encoded
+    # The execgroup passes this to aws_instance.user_data, not user_data_base64.
     stack.parse.add_optional(key="user_data",
                              default="null",
                              tags="tfvar",
@@ -80,10 +79,8 @@ def run(stackargs):
                              tags="tfvar",
                              types="str")
 
-    # SSM executor targeting: the executor install stack promotes an instance
-    # profile name and a canonical managed tag; a server consuming them
-    # becomes SendCommand-targetable. The default orchestrated_by=config0 tag
-    # does NOT satisfy the executor's SendCommand tag condition.
+    # SSM needs the profile and managed tag from the executor install.
+    # The default orchestrated_by tag alone does not authorize SendCommand.
     stack.parse.add_optional(key="instance_profile_name",
                              types="str")
 
@@ -110,7 +107,7 @@ def run(stackargs):
                              tags="tfvar,resource,db,tf_exec_env,ebs",
                              types="str")
 
-    # extra disk
+    # Call ebs_volume only when both volume_name and volume_size are set.
     stack.parse.add_optional(key="volume_name",
                              types="str",
                              tags="ebs")
@@ -119,22 +116,15 @@ def run(stackargs):
                              types="int",
                              tags="ebs")
 
-    # substacks for volumes
     stack.add_substack('config0-hub:::aws_storage::ebs_volume')
-
-    # tf_execgroup alias isn't necessary, but it
-    # provides some standardization across tf stacks
     stack.add_execgroup("config0-hub:::aws::ec2_server", "tf_execgroup")
-
-    # add substack
     stack.add_substack('config0-hub:::config0_core::tf_executor')
 
-    # initialize
     stack.init_variables()
     stack.init_execgroups()
     stack.init_substacks()
 
-    # random element for subnet_id
+    # Choose one subnet for this instance.
     if stack.get_attr("subnet_ids"):
         avail_subnets = stack.to_list(stack.subnet_ids)
         stack.set_variable("subnet_id",
@@ -142,7 +132,7 @@ def run(stackargs):
                            tags="tfvar,db",
                            types="str")
 
-    # security group id
+    # An explicit list takes precedence over the single sg_id.
     if stack.get_attr("security_group_ids"):
         stack.parse.tag_key(key="security_group_ids",
                             tags="tfvar,db")
@@ -152,9 +142,7 @@ def run(stackargs):
                            tags="tfvar,db",
                            types="str")
 
-    # executor instance profile: instance_profile_name is the executor-facing
-    # input; it feeds the same terraform var as iam_instance_profile.
-    # Supplying both is ambiguous - fail loud.
+    # Both arguments supply the same Terraform variable.
     if stack.get_attr("instance_profile_name") and stack.get_attr("iam_instance_profile"):
         raise ValueError("supply instance_profile_name or iam_instance_profile, not both")
 
@@ -164,13 +152,11 @@ def run(stackargs):
                            tags="tfvar",
                            types="str")
 
-    # the managed tag only targets an instance when key AND value are applied
     if bool(stack.get_attr("managed_tag_key")) != bool(stack.get_attr("managed_tag_value")):
         raise ValueError("managed_tag_key and managed_tag_value must be supplied together")
 
     stack.set_variable("timeout", 600)
 
-    # use the terraform constructor (helper)
     tf = TFConstructor(stack=stack,
                        execgroup_name=stack.tf_execgroup.name,
                        provider="aws",
@@ -182,9 +168,7 @@ def run(stackargs):
         "hostname": stack.hostname
     })
 
-    # SSM target identity facts on the server record: the host-order seam
-    # resolves ONE server row and validates account/region/instance-id/
-    # profile/managed tag from it - never an untrusted payload id.
+    # Host orders verify the SSM target against this server record.
     tf.include(keys=["account_id",
                      "region",
                      "instance_id",
@@ -192,12 +176,9 @@ def run(stackargs):
                      "managed_tag_key",
                      "managed_tag_value"])
 
-    # resource output to show on saas ui
-    tf.output(keys=["id", "private_ip", "public_ip"])
+    tf.output(keys=["instance_id", "private_ip", "public_ip"])
 
-    # finalize the tf_executor
-    stack.tf_executor.insert(display=True,
-                             **tf.get())
+    stack.tf_executor.insert(display=True, **tf.get())
 
     if not stack.get_attr("volume_size"):
         return stack.get_results()
@@ -205,14 +186,7 @@ def run(stackargs):
     if not stack.get_attr("volume_name"):
         return stack.get_results()
 
-    ##########################################################
-    # OPTIONAL creation of extra volume
-    # extra disk requires minimally
-    # volume_name and volume_size
-    ##########################################################
-    # create volume
-    arguments = stack.get_tagged_vars(tag="ebs",
-                                      output="dict")
+    arguments = stack.get_tagged_vars(tag="ebs", output="dict")
 
     human_description = f"Creates ebs volume {stack.volume_name}"
 

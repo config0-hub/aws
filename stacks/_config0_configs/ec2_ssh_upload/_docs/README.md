@@ -1,32 +1,34 @@
-# AWS SSH Key Upload
+# Register an existing SSH public key with EC2
 
-## Description
-This stack uploads and configures an SSH key for use with AWS services. It retrieves an existing SSH public key from various sources and registers it with AWS.
+Set `key_name` or `name`. If you supply both, `key_name` wins. The stack
+registers the public key in the selected AWS region and records an
+`ssh_public_key` resource.
 
-## Variables
+## How the stack finds the key
 
-### Required
-| Name | Description | Default |
-|------|-------------|---------|
-| key_name | SSH key identifier for resource access | &nbsp; |
-| public_key | SSH public key content | &nbsp; |
+1. Use the `public_key` argument if supplied.
+2. Otherwise read `public_key` from the schedule's input variables.
+3. Otherwise look for an `ssh_key_pair` record with the selected name. If
+   none exists, look for an `ssh_public_key` record with that name.
 
-### Optional
-| Name | Description | Default |
-|------|-------------|---------|
-| name | Configuration for name | &nbsp; |
-| aws_default_region | Default AWS region | eu-west-1 |
+Each lookup must match at most one record. The stack uses `public_key_hash`
+when present or base64-encodes the record's `public_key`. The stack fails if
+it cannot find a key.
+
+## Arguments
+
+| Name | Purpose | Default |
+|------|---------|---------|
+| `key_name` | EC2 key pair name and resource lookup name | Value of `name` |
+| `name` | Alternative to `key_name` | Unset |
+| `public_key` | Base64-encoded SSH public key | Look up as described above |
+| `aws_default_region` | AWS region | `eu-west-1` |
 
 ## Dependencies
 
-### Substacks
-- [config0-hub:::config0_core::tf_executor](http://config0.http.redirects.s3-website-us-east-1.amazonaws.com/assets/stacks/config0-hub/tf_executor/default)
-
-### Execgroups
-- [config0-hub:::aws::ssh_key_upload](http://config0.http.redirects.s3-website-us-east-1.amazonaws.com/assets/exec/groups/config0-hub/aws/ssh_key_upload/default)
-
-### Scripts
-- [config0-hub:::terraform::resource_wrapper](http://config0.http.redirects.s3-website-us-east-1.amazonaws.com/assets/scripts/config0-hub/terraform/resource_wrapper/default)
+- Substack: `config0-hub:::config0_core::tf_executor`
+- Execgroup: `config0-hub:::aws::ssh_key_upload`
+- Execgroup script: `config0-hub:::terraform::resource_wrapper`
 
 ## License
 <pre>

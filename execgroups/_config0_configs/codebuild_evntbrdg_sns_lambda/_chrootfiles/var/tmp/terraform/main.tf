@@ -46,6 +46,8 @@ resource "aws_sns_topic_policy" "builds_events" {
 
 resource "aws_cloudwatch_event_rule" "builds" {
   name = "codebuild-to-${var.topic_name}"
+
+  # Only the initiator-specific rule also forwards faults and timeouts.
   event_pattern = jsonencode({
     source      = ["aws.codebuild"]
     detail-type = ["CodeBuild Build State Change"]

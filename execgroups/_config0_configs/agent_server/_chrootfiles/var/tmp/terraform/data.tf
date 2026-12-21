@@ -3,7 +3,7 @@ data "aws_caller_identity" "current" {}
 
 data "aws_region" "current" {}
 
-# The ec2_server execgroup's AMI read.
+# Use the newest HVM image matching both the name and owner.
 data "aws_ami" "default" {
   most_recent = true
   owners      = [var.ami_owner]
@@ -19,8 +19,7 @@ data "aws_ami" "default" {
   }
 }
 
-# NAT egress detection. These reads depend on tfvars only, so they resolve at
-# plan, and the instance's precondition fails the plan before anything exists.
+# Resolve routing during the plan so a failed egress check blocks creation.
 data "aws_subnet" "server" {
   id = var.subnet_id
 }

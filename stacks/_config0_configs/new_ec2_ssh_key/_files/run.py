@@ -15,16 +15,13 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """
 
-
 from config0_publisher.terraform import TFConstructor
 
 
 def run(stackargs):
-    """Declare the EC2 key pair directly, with its private half kept in SSM."""
-    # Instantiate authoring stack
+    """Ask EC2 to generate the key pair and store the private key in SSM."""
     stack = newStack(stackargs)
 
-    # Add default variables
     stack.parse.add_optional(key="name")
     stack.parse.add_optional(key="key_name", tags="tfvar,db", types="str")
     stack.parse.add_optional(key="schedule_id")
@@ -47,8 +44,7 @@ def run(stackargs):
     if not stack.get_attr("key_name"):
         raise ValueError("key_name or name variable has to be set")
 
-    # The existing execgroup creates the pair in EC2 and leaves the private
-    # half in SSM. Uploading the same public half again would collide with it.
+    # EC2 registers the public key on creation. A separate upload would collide.
     tf = TFConstructor(stack=stack,
                        provider="aws",
                        execgroup_name=stack.tf_execgroup.name,

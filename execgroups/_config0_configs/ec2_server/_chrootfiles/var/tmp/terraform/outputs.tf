@@ -1,41 +1,41 @@
 # Output values
 output "instance_id" {
-  description = "The ID of the created EC2 instance"
+  description = "EC2 instance ID."
   value       = aws_instance.default.id
 }
 
 output "ami" {
-  description = "The AMI ID used for the instance"
+  description = "The AMI ID used for the instance."
   value       = aws_instance.default.ami
 }
 
 output "arn" {
-  description = "The ARN of the created EC2 instance"
+  description = "The ARN of the created EC2 instance."
   value       = aws_instance.default.arn
 }
 
 output "availability_zone" {
-  description = "The availability zone where the instance was created"
+  description = "The availability zone where the instance was created."
   value       = aws_instance.default.availability_zone
 }
 
 output "private_dns" {
-  description = "The private DNS name of the instance"
+  description = "The private DNS name of the instance."
   value       = aws_instance.default.private_dns
 }
 
 output "private_ip" {
-  description = "The private IP address of the instance"
+  description = "Private IPv4 address of the EC2 instance."
   value       = aws_instance.default.private_ip
 }
 
 output "public_dns" {
-  description = "The public DNS name of the instance"
+  description = "The public DNS name of the instance."
   value       = aws_instance.default.public_dns
 }
 
 output "public_ip" {
-  description = "The public IP address of the instance"
+  description = "The public IP address of the instance."
   value       = aws_instance.default.public_ip
 }
 
@@ -43,27 +43,26 @@ output "public_ip" {
 # and validates account/region/instance-id/profile/managed tag from it.
 
 output "account_id" {
-  description = "AWS account id the instance was created in"
+  description = "ID of the AWS account that owns the instance."
   value       = data.aws_caller_identity.current.account_id
 }
 
 output "region" {
-  description = "AWS region the instance was created in"
+  description = "AWS region of the EC2 instance."
   value       = data.aws_region.current.name
 }
 
 output "instance_profile" {
-  description = "IAM instance profile attached to the instance (null when none)"
+  description = "IAM instance profile attached to the instance (null when none)."
   value       = aws_instance.default.iam_instance_profile
 }
 
 output "managed_tag_key" {
-  description = "Managed tag key applied for SSM SendCommand targeting (null when none)"
+  description = "Requested SSM target tag key, or null if omitted."
   value       = var.managed_tag_key
 }
 
 output "managed_tag_value" {
-  description = "Managed tag value applied for SSM SendCommand targeting (null when none)"
+  description = "Requested SSM target tag value, or null if omitted."
   value       = var.managed_tag_value
 }
-

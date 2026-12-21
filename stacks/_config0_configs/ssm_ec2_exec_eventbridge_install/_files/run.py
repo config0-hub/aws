@@ -19,56 +19,45 @@ from config0_publisher.terraform import TFConstructor
 
 
 class Main(newSchedStack):
-    """Install the SSM EC2 executor (eventbridge) into the tenant account.
+    """Install the EventBridge SSM EC2 executor in the tenant account.
 
-    One `install` job carries the original two orders (CodeBuild lambda build,
-    then the vendored terraform through tf_executor). The add-on flow (plan
-    phase 3) adds `notify_success`, which records the add-on, and
-    `notify_failure`, which reports a failed install through `config0 gitops
-    notify`. run_complete reports Installed after the run is terminal. The
-    install job fails into the failure notifier through on_failure. An
-    onboarding placement passes no workflow_id, so no result is written.
+    The bucket job creates the artifact bucket. The install job builds the
+    Lambda packages in CodeBuild, then deploys them through tf_executor.
+    For add-on installs, notify_success records the add-on and run_complete
+    reports Installed. Failures go to notify_failure. Onboarding supplies
+    no workflow ID and writes no add-on result.
     """
 
     def __init__(self, stackargs):
         newSchedStack.__init__(self, stackargs)
 
-        # aws_region matches the vendored terraform's variable.aws_region
+        # The Terraform module uses aws_region. The state key uses aws_default_region.
         self.parse.add_optional(key="aws_region",
                                 default="ap-northeast-1",
                                 tags="tfvar",
                                 types="str")
 
-        # This stack creates the Lambda-artifacts bucket itself, in its `bucket`
-        # job (run_bucket), from the required s3_bucket name. Callers must NOT
-        # declare a separate aws_s3_bucket stack for that name: a second create
-        # of the same bucket fails the create-duplicate guard. The name also
-        # feeds the CodeBuild upload and the terraform as a plain input var.
+        # The bucket job creates this bucket. Declaring a second stack for
+        # the same name would fail the duplicate check.
         self.parse.add_required(key="s3_bucket",
                                 tags="tfvar",
                                 types="str")
 
-        # This install stack is NOT an account-wide singleton: install_name
-        # discriminates every AWS resource name it creates (and the resource
-        # record's identity below) so more than one install can coexist in one
-        # account. Optional, default "main": a single install stays zero-config;
-        # a second install in the same account passes a distinct install_name.
-        # Two installs sharing one collide on create.
+        # Use a distinct name for each executor installed in the same account.
         self.parse.add_optional(key="install_name",
                                 default="main",
                                 tags="tfvar",
                                 types="str")
 
-        # codebuild framing (aws-lambda-python-codebuild optionals)
+        # CodeBuild settings for all three Lambda packages.
         self.parse.add_optional(key="runtime",
                                 default="python3.15",
                                 types="str")
 
+        # Scan evaluates the declaration without module constants. Keep the literal.
         self.parse.add_optional(key="build_timeout",
                                 types="int",
-                                default=600)  # MUST stay a literal: stack introspection reconstructs
-                                              # declaration lines only, so a module constant here
-                                              # resolves to a mock and breaks the scan
+                                default=600)
 
         # CodeBuild compute size for the lambda_build order (AWS values:
         # BUILD_GENERAL1_SMALL|MEDIUM|LARGE|XLARGE|2XLARGE); no default, the
@@ -82,11 +71,8 @@ class Main(newSchedStack):
         self.parse.add_optional(key="stateful_id",
                                 default="_random")
 
-        self.parse.add_optional(key="execution_id",
-                                default=None)  # None registers the key unset; the legacy "null"
-                                               # string is TRUTHY in the rewrite, so the
-                                               # if-not-execution_id resolution below never fired
-                                               # and the buildspec baked executions/null/done
+        # A truthy string such as "null" would bypass execution ID resolution.
+        self.parse.add_optional(key="execution_id", default=None)
 
         self.parse.add_optional(key="share_dir",
                                 default="/var/tmp/share")
@@ -102,21 +88,18 @@ class Main(newSchedStack):
         self.parse.add_optional(key="attempt_id", default=None, types="str")
         self.parse.add_optional(key="owner_id", default=None, types="str")
 
-        # declare execution groups
         self.stack.add_execgroup("config0-hub:::aws::ssm_ec2_exec_eventbridge_lambda_build",
                                  "lambda_build")
 
         self.stack.add_execgroup("config0-hub:::aws::ssm_ec2_exec_eventbridge_install",
                                  "tf_execgroup")
 
-        # add substacks
         self.stack.add_substack('config0-hub:::config0_core::tf_executor')
         self.stack.add_substack(
             'config0-hub:::aws_storage::aws_s3_bucket',
             'lambda_artifacts_bucket',
         )
 
-        # initialize
         self.stack.init_execgroups()
         self.stack.init_substacks()
 
@@ -125,9 +108,8 @@ class Main(newSchedStack):
         stack = self.stack
         stack.init_variables()
         stack.verify_variables()
-        # _SubstackAdd.insert has a CLOSED signature: the child stack's args ride
-        # the ``arguments=`` dict (the setup_codebuild_ci / legacy add_codebuild_ci
-        # pattern), never flat kwargs — those raise TypeError and no order emits.
+
+        # Pass bucket settings in arguments, not as keywords to insert.
         arguments = {
             "bucket": stack.s3_bucket,
             "acl": "private",
@@ -143,7 +125,7 @@ class Main(newSchedStack):
         return True
 
     def run_install(self):
-
+        """Build the three zip files before Terraform references their S3 keys."""
         import json
         import os
 
@@ -157,19 +139,12 @@ class Main(newSchedStack):
         elif not stack.execution_id:
             stack.set_variable("execution_id", stack.stateful_id)
 
-        stack.set_variable("run_share_dir",
-                           os.path.join(stack.share_dir,
-                           stack.stateful_id))
+        stack.set_variable("run_share_dir", os.path.join(stack.share_dir, stack.stateful_id))
 
-        # execution-scoped key prefix: a fresh build lands the zips under a new
-        # prefix -> terraform sees a changed s3_key -> the Lambda redeploys.
+        # Each new execution changes the S3 keys so Terraform redeploys the code.
         key_prefix = f"{stack.execution_id}/"
 
-        # ---------------------------------------------------------------------
-        # ORDER 1 (CodeBuild): build the three Lambda zips with docker-to-lambda.sh
-        # and upload them to the selected bucket under key_prefix. The script loops
-        # starter/callback/fallback, so there is no per-lambda name here.
-        # ---------------------------------------------------------------------
+        # One CodeBuild order packages the starter, callback and fallback.
         build_envs = {
             'PYTHON_VERSION': stack.runtime.split("python")[1],
             'S3_BUCKET': stack.s3_bucket,
@@ -187,13 +162,7 @@ class Main(newSchedStack):
                                                # runs ${SCRIPT_NAME:-docker-to-lambda.sh}
                                                # (codebuild_srcfile_helper.py SRCFILE_BUILD_CMDS)
             'BUILD_TIMEOUT': stack.build_timeout,
-            'DIRECT': "True",  # direct-mode engine delivery (execution_mode="direct"):
-                               # CodeBuild standard:7.0 privileged + S3 engine.zip,
-                               # required for the docker build inside the container.
-                               # codebuild_srcfile_helper.py reads DIRECT and
-                               # BUILD_TIMEOUT from the CODEBUILD_PARAMS_HASH
-                               # channel; execution_target is always codebuild
-                               # on this srcfile path.
+            'DIRECT': "True",  # Docker needs privileged CodeBuild execution.
             "AWS_DEFAULT_REGION": stack.aws_region,
             # CodeBuild receives the sealed environment, not the parent
             # process environment, so the lifecycle method must be explicit.
@@ -236,14 +205,8 @@ class Main(newSchedStack):
 
         stack.lambda_build.insert(**inputargs)
 
-        # ---------------------------------------------------------------------
-        # ORDER 2 (terraform): the full vendored module. The three Lambdas
-        # reference the zips uploaded in order 1 by s3_bucket + s3_key_*.
-        # ---------------------------------------------------------------------
-        # The three s3_key_* are computed from key_prefix; tag them tfvar so they
-        # become TF_VAR_s3_key_* (include(values=) alone only records them on the
-        # resource surface, it does not feed terraform). set_variable records them
-        # in set_vars_manual so the TFConstructor reset never clobbers them.
+        # The tfvar tag passes the keys to Terraform. The include call below
+        # records the same keys on the installation for later queries.
         stack.set_variable("s3_key_starter", f"{key_prefix}starter.zip", tags="tfvar")
         stack.set_variable("s3_key_callback", f"{key_prefix}callback.zip", tags="tfvar")
         stack.set_variable("s3_key_fallback", f"{key_prefix}fallback.zip", tags="tfvar")
@@ -268,9 +231,7 @@ class Main(newSchedStack):
             "install_name": stack.install_name
         })
 
-        # Discovery contract: the host-order seam resolves the install record and
-        # reads these promoted keys — never an order-payload override. Promote
-        # them onto the queryable resource surface.
+        # Host orders read the install record. The EC2 stack uses instance_profile_name.
         tf.include(keys=["state_machine_arn",
                          "bucket_name",
                          "payload_key_layout",
@@ -279,16 +240,13 @@ class Main(newSchedStack):
                          "managed_tag_value",
                          "kms_key_arn"])
 
-        # resource output to show on saas ui
         tf.output(keys=["state_machine_arn",
                         "bucket_name",
                         "instance_profile_name",
                         "dynamodb_table_name",
                         "kms_key_arn"])
 
-        # finalize the tf_executor
-        stack.tf_executor.insert(display=True,
-                                 **tf.get())
+        stack.tf_executor.insert(display=True, **tf.get())
 
         return True
 
@@ -333,13 +291,7 @@ class Main(newSchedStack):
             display=True)
 
     def _record_addon(self):
-        """Write the typed per-region ``addon`` row INLINE (records contract).
-
-        The ONE row GET /addons, the attempt-fenced repair pass, and offboard
-        query — same contract as the openci-tf branch's record stage. This job
-        runs only on the install job's on_success edge, so the row exists only
-        after a SUCCESSFUL install.
-        """
+        """Record the regional add-on only after the install job succeeds."""
         self.stack.record_resource(values={
             "_id": self._addon_resource_id(),
             "addon_id": self._addon_resource_id(),

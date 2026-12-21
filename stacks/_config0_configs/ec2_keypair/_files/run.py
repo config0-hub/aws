@@ -19,7 +19,7 @@ from config0_publisher.terraform import TFConstructor
 
 
 def run(stackargs):
-    """Create an EC2 key pair, record its public half and name its SSM private half."""
+    """Record the EC2 public key and the SSM path to its private key."""
     stack = newStack(stackargs)
 
     stack.parse.add_required(key="key_name",
@@ -48,7 +48,6 @@ def run(stackargs):
 
     tf.include(keys=["key_name", "key_pair_id", "public_key", "private_key_ssm_path"])
 
-    stack.tf_executor.insert(display=True,
-                             **tf.get())
+    stack.tf_executor.insert(display=True, **tf.get())
 
     return stack.get_results()

@@ -1,27 +1,26 @@
 variable "topic_name" {
+  description = "SNS topic name for CodeBuild state changes."
   type        = string
-  description = "The name of the SNS topic to which the build notifications will be sent"
 }
 
 variable "aws_default_region" {
+  description = "AWS region for the EventBridge rule, SNS topic and Lambda function."
   type        = string
-  description = "The AWS region where resources will be created (e.g., eu-west-1)"
 }
 
 variable "cloud_tags" {
-  description = "Additional tags to apply to created resources"
+  description = "Additional tags for resources that support tagging."
   type        = map(string)
   default     = {}
 }
 
 variable "initiator" {
+  description = "CodeBuild initiator to match. Null accepts any initiator but excludes FAULT and TIMED_OUT events."
   type        = string
-  description = "Only send notifications for builds started by this CodeBuild initiator"
   default     = null
 }
 
 variable "lambda_name" {
+  description = "Name of the existing Lambda function that receives SNS notifications."
   type        = string
-  description = "The name of the Lambda function that will process the SNS notifications"
 }
-

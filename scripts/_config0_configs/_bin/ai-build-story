@@ -14,7 +14,7 @@ from config0_qhost_client import QHostClient
 from config0_stack_runtime.run_store import write_entry
 
 
-def stage() -> None:
+def _stage() -> None:
     target = boto3.client("s3", region_name=env["AWS_DEFAULT_REGION"],
                           aws_access_key_id=env["CONFIG0_TARGET_AWS_ACCESS_KEY_ID"],
                           aws_secret_access_key=env["CONFIG0_TARGET_AWS_SECRET_ACCESS_KEY"],
@@ -29,7 +29,7 @@ def stage() -> None:
     boto3.client("s3").put_object(Bucket=env["TMP_BUCKET"], Key=key, Body=archive.getvalue())
 
 
-def collect() -> None:
+def _collect() -> None:
     # One group expands to child 1. The child's finalize pass prints the output.
     child = generate_queue_id(parent_queue_id=env["AI_HOST_ORDER"], suffix=1)
     run = env["RUN_ID"]
@@ -58,6 +58,6 @@ def collect() -> None:
 
 if __name__ == "__main__":
     if "AI_ARTIFACT" in env:
-        stage()
+        _stage()
     else:
-        collect()
+        _collect()

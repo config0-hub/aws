@@ -4,7 +4,7 @@ output "state_machine_arn" {
 }
 
 output "bucket_name" {
-  description = "Name of the S3 bucket used for SSM native command output and (Phase 2) payload staging."
+  description = "S3 bucket for staged payloads, manifests and command output."
   value       = aws_s3_bucket.logs.bucket
 }
 

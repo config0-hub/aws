@@ -1,8 +1,7 @@
-# One agent server (provisional) and its own SQS queue. Reached over Session
-# Manager by default: no inbound port, no key pair, no public address. The
-# instance role gets the Session Manager channel actions alone, never
-# AmazonSSMManagedInstanceCore, which allows ssm:GetParameter on every
-# parameter and would void the named-set fence.
+# Each agent server has its own SQS queue. By default, Session Manager
+# needs no inbound port, key pair or public address. Grant its channel
+# actions directly because AmazonSSMManagedInstanceCore would also allow
+# the server to read parameters outside the named key sets.
 
 locals {
   name = "agent-server-${var.hostname}"
@@ -111,6 +110,7 @@ resource "aws_security_group" "server" {
 
   dynamic "ingress" {
     for_each = var.ssh_cidr == null ? [] : [var.ssh_cidr]
+
     content {
       description = "The port 22 option"
       from_port   = 22
@@ -120,7 +120,7 @@ resource "aws_security_group" "server" {
     }
   }
 
-  # Outbound only: Session Manager, the queue and saas-api.
+  # Allow outbound traffic, including Session Manager, SQS and saas-api.
   egress {
     from_port   = 0
     to_port     = 0
@@ -172,8 +172,6 @@ resource "aws_instance" "server" {
   vpc_security_group_ids = [aws_security_group.server.id]
   iam_instance_profile   = aws_iam_instance_profile.server.name
 
-  depends_on = [time_sleep.instance_profile]
-
   root_block_device {
     delete_on_termination = true
     volume_size           = var.disksize
@@ -187,6 +185,8 @@ resource "aws_instance" "server" {
       Product = "agent_server"
     },
   )
+
+  depends_on = [time_sleep.instance_profile]
 
   lifecycle {
     # Every agent_server run asks for a new daemon link, so user_data differs

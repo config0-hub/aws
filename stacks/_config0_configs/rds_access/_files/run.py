@@ -2,8 +2,9 @@
 
 One grant is one internal project, c0-access-<grant id>, and this stack runs
 once for it, in two steps. First the rds-access-user script group runs on an
-existing host in the database's VPC, through the ssm_ec2_exec install
-install_name selects, and creates the database user c0_<first 16 hex of the
+existing host in the database's VPC, through the
+ssm_ec2_exec_eventbridge_install record selected by install_name, and
+creates the database user c0_<first 16 hex of the
 grant id> with IAM authentication and the level's grants on db_name. Then the
 rds-access execgroup creates the role config0-access-<grant id>, trusted by
 config0-executor-remote for the grantee only until end_time, with one inline
@@ -36,11 +37,10 @@ END_TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 
 def _check_master_user_secret_arn(stack):
-    """The secret RDS made for a DB instance's master login, in the grant's
-    account and region: RDS names it rds!db-<id>, and the host's instance role
-    reads only those."""
+    """Match the secret to the grant's instance or cluster, account and region."""
+    kind = "cluster" if stack.db_resource_id.startswith("cluster-") else "db"
     prefix = (f"arn:aws:secretsmanager:{stack.aws_default_region}:{stack.aws_account_id}"
-              ":secret:rds!db-")
+              f":secret:rds!{kind}-")
     if not stack.master_user_secret_arn.startswith(prefix):
         raise ValueError(f'master_user_secret_arn must start with "{prefix}", '
                          f'got "{stack.master_user_secret_arn}"')
@@ -58,7 +58,7 @@ def _check_grant(stack):
 
 
 def run(stackargs):
-
+    """Create the database user before granting its IAM role permission to connect."""
     stack = newStack(stackargs)
 
     stack.parse.add_required(key="grant_id",
@@ -69,8 +69,7 @@ def run(stackargs):
                              tags="tfvar",
                              types="str")
 
-    # IAM gates the log on at every level; the level picks the database
-    # grants the rds-access-user script applies.
+    # IAM controls login. The script applies the level's database permissions.
     stack.parse.add_required(key="level",
                              tags="tfvar",
                              types="str",
@@ -98,15 +97,15 @@ def run(stackargs):
                              tags="tfvar",
                              types="str")
 
-    # hostname of the server record in the VPC the script runs on
+    # The script runs on an existing host in the database's VPC.
     stack.parse.add_required(key="host",
                              types="str")
 
-    # selects the ssm_ec2_exec_eventbridge install the host order runs through
+    # Select the EventBridge executor installation for the host order.
     stack.parse.add_required(key="install_name",
                              types="str")
 
-    # the target rds row's: the secret that holds the database's admin login
+    # Pass the secret ARN from the rds record, not the admin login.
     stack.parse.add_required(key="master_user_secret_arn",
                              types="str")
 
@@ -143,7 +142,6 @@ def run(stackargs):
     # access_policy module derives the same name.
     db_user = f"c0_{stack.grant_id[:16]}"
 
-    # The script logs on with the login it reads from the secret.
     env_vars = {
         "METHOD": "create",
         "DB_ENGINE": stack.db_engine,
@@ -193,7 +191,6 @@ def run(stackargs):
         "stack_fqn": stack.stackargs["stack"],
     })
 
-    stack.tf_executor.insert(display=True,
-                             **tf.get())
+    stack.tf_executor.insert(display=True, **tf.get())
 
     return stack.get_results()

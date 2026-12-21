@@ -1,48 +1,49 @@
-# AWS EC2 Server with Optional EBS Volume
+# EC2 server with an optional EBS volume
 
-## Description
-This stack creates an AWS EC2 instance with an optional EBS volume attachment. It supports configuration for instance type, AMI selection, storage, and network settings.
+`aws_ec2_server` launches one EC2 instance. Supply `ami` to skip the image
+search. Otherwise the execgroup selects the newest HVM image that matches
+`ami_owner` and `ami_filter`.
 
-## Variables
+## Instance settings
 
-### Required Variables
+| Argument | Purpose | Default |
+|----------|---------|---------|
+| `hostname` | Server name and EC2 `Name` tag | `_random` |
+| `aws_default_region` | AWS region | `eu-west-1` |
+| `ami` | Explicit AMI ID | Unset |
+| `ami_filter` | AMI name pattern | `ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-*` |
+| `ami_owner` | AMI owner's AWS account ID | `099720109477` |
+| `instance_type` | EC2 instance type | `t3.micro` |
+| `ssh_key_name` | EC2 key pair name | No key pair |
+| `user_data` | Launch script passed to `aws_instance.user_data` | `null` |
+| `disktype` | Root EBS volume type | `gp2` |
+| `disksize` | Root volume size in GiB | `20` |
 
-| Name | Description | Default |
-|------|-------------|---------|
-| hostname | Server hostname | _random |
+To request an extra EBS volume, supply both `volume_name` and `volume_size`
+in GiB. If either is missing, the stack skips `ebs_volume`.
 
-### Optional Variables
+## Networking and SSM
 
-| Name | Description | Default |
-|------|-------------|---------|
-| ssh_key_name | Name label for SSH key; unset launches without a key pair | &nbsp; |
-| ami_filter | AMI filter criteria | ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-* |
-| ami_owner | AMI owner ID | 099720109477 |
-| instance_type | EC2 instance type | t3.micro |
-| associate_public_ip_address | Associate public IP address with instance | true |
-| disktype | EBS volume type | gp2 |
-| disksize | Root disk size in GB | 20 |
-| user_data | Base64 encoded user data script | null |
-| aws_default_region | Default AWS region | eu-west-1 |
-| iam_instance_profile | IAM instance profile | &nbsp; |
-| security_group_ids | Comma-delimited security group IDs | &nbsp; |
-| sg_id | Single security group ID | &nbsp; |
-| ami | Specific AMI ID | &nbsp; |
-| subnet_ids | Comma-delimited subnet IDs | &nbsp; |
-| volume_name | Additional EBS volume name | &nbsp; |
-| volume_size | Additional EBS volume size in GB | &nbsp; |
+| Argument | Purpose | Default |
+|----------|---------|---------|
+| `subnet_ids` | Comma-separated subnet IDs. The stack chooses one at random. | Unset |
+| `security_group_ids` | Comma-separated security group IDs | Unset |
+| `sg_id` | Single security group ID, used only without `security_group_ids` | Unset |
+| `associate_public_ip_address` | Request a public IP address | `true` |
+| `iam_instance_profile` | IAM instance profile name | Unset |
+| `instance_profile_name` | Profile name from the SSM executor installation | Unset |
+| `managed_tag_key` | SSM executor's target tag key | Unset |
+| `managed_tag_value` | Matching target tag value | Unset |
+
+Use either `instance_profile_name` or `iam_instance_profile`. Supplying both
+fails the stack. Supply the two managed tag arguments together. The default
+`orchestrated_by` tag alone does not authorize SSM commands.
 
 ## Dependencies
 
-### Substacks
-- [config0-hub:::aws_storage::ebs_volume](http://config0.http.redirects.s3-website-us-east-1.amazonaws.com/assets/stacks/config0-hub/ebs_volume/default)
-- [config0-hub:::config0_core::tf_executor](http://config0.http.redirects.s3-website-us-east-1.amazonaws.com/assets/stacks/config0-hub/tf_executor/default)
-
-### Execgroups
-- [config0-hub:::aws::ec2_server](http://config0.http.redirects.s3-website-us-east-1.amazonaws.com/assets/exec/groups/config0-hub/aws/ec2_server/default)
-
-### Scripts
-- [config0-hub:::terraform::resource_wrapper](http://config0.http.redirects.s3-website-us-east-1.amazonaws.com/assets/scripts/config0-hub/terraform/resource_wrapper/default)
+- Substacks: `config0-hub:::config0_core::tf_executor` and `config0-hub:::aws_storage::ebs_volume`
+- Execgroup: `config0-hub:::aws::ec2_server`
+- Execgroup script: `config0-hub:::terraform::resource_wrapper`
 
 ## License
 <pre>

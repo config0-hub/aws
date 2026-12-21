@@ -132,7 +132,7 @@ resource "aws_ecs_service" "default" {
   desired_count   = var.desired_count
   launch_type     = "FARGATE"
 
-  # ECS Exec, what an ecs access grant's exec level uses
+  # The exec level of an ECS access grant requires ECS Exec.
   enable_execute_command = true
 
   network_configuration {
@@ -141,9 +141,6 @@ resource "aws_ecs_service" "default" {
     assign_public_ip = false
   }
 
-  # the task role's ssmmessages permissions must exist before a task starts
-  depends_on = [aws_iam_role_policy.ecs_exec]
-
   tags = merge(
     var.cloud_tags,
     {
@@ -151,4 +148,7 @@ resource "aws_ecs_service" "default" {
       Product = "ecs"
     },
   )
+
+  # The task role needs the session channel permissions before tasks start.
+  depends_on = [aws_iam_role_policy.ecs_exec]
 }

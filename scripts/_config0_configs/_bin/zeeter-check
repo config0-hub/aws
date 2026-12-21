@@ -5,7 +5,7 @@ import json
 from os import environ as env
 
 
-def score(expected: str, workflows: dict, call: dict, report: dict | None) -> dict:
+def _score(expected: str, workflows: dict, call: dict, report: dict | None) -> dict:
     head = call.get("commit")
     result = {"head": head, "log_ref": call.get("log_ref")}
     total = len(workflows)
@@ -41,7 +41,7 @@ def score(expected: str, workflows: dict, call: dict, report: dict | None) -> di
             "passed_count": passed, "total_count": total}
 
 
-def read_report(call: dict) -> dict | None:
+def _read_report(call: dict) -> dict | None:
     import boto3
     from config0_aws.s3 import strip_s3_uri
 
@@ -72,13 +72,13 @@ def main() -> None:
     rows = client.list_resources(client.owner_id, resource_type="agent_result", name=env.get("AI_PLAN") or env["AI_TESTER"],
                                  match={"run_id": run})
     call = rows[0]["data"] if len(rows) == 1 else {}
-    report = read_report(call)
+    report = _read_report(call)
     if env.get("AI_PLAN"):
         if not report:
             raise ValueError("No matching planner report for this run and commit")
         write_entry(run, ["plan", "zeeter"], report, env=env)
         return
-    result = score(env["AI_HEAD"], json.loads(env["AI_WORKFLOWS"]), call, report)
+    result = _score(env["AI_HEAD"], json.loads(env["AI_WORKFLOWS"]), call, report)
     if env.get("AI_OBSERVATIONS") == "yes" and result["status"] != "unverified":
         for row in report["workflows"]:
             if not row["step"]:

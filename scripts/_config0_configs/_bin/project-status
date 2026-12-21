@@ -101,22 +101,22 @@ def _settled(client: QHostClient | None, answer: dict, doc: dict, states: dict[s
         return False
     if "pending" in states.values() or any(row["status"] == "in_progress" for row in answer["schedules"]):
         return False
-    by_schedule = defaultdict(list)
+    latest = {}
     for row in answer["runs"]:
         if row["schedule_id"] in states:
             if not row["closed_at"] or row["status"] == "in_progress":
                 return False
-            by_schedule[row["schedule_id"]].append(row)
+            # QHost lists runs newest first. Older runs must also be closed.
+            latest.setdefault(row["schedule_id"], row)
     for schedule, state in states.items():
         if state == "blocked":
             continue
         if schedule == doc["schedule_id"]:
             current = doc
         else:
-            # A timestamp alone cannot select between two runs of the same schedule.
-            if len(by_schedule[schedule]) != 1:
+            if schedule not in latest:
                 return False
-            current = by_schedule[schedule][0]
+            current = latest[schedule]
             if client is not None:
                 document = _read_run(client, answer["project_id"], current["run_id"])
                 if any(document[key] != value for key, value in current.items()):
@@ -174,7 +174,8 @@ def _wait(client: QHostClient) -> None:
     previous = saved.get(tuple(key))
     if previous and (previous["project_id"], previous["run_id"]) != (project, run):
         raise ValueError(f"A different project or run already used {key}")
-    if not removing and previous and previous["closed_at"]:
+    # A check/wait/run answer has no closed_at or project snapshot to reuse.
+    if not removing and previous and previous.get("closed_at"):
         if action == "replay" and previous["status"] == "completed":
             return
         # Reuse the last pass's closed documents without a second status field.

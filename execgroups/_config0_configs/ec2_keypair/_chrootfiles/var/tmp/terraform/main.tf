@@ -1,3 +1,4 @@
+# Terraform generates the pair and keeps the private key in state. EC2 receives only the public key.
 resource "tls_private_key" "generated" {
   algorithm = "RSA"
   rsa_bits  = 4096

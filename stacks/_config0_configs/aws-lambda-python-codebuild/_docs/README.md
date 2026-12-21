@@ -1,48 +1,48 @@
-# AWS Lambda with CodeBuild
+# Build and deploy a Python Lambda function
 
-## Description
+`aws-lambda-python-codebuild` combines your source execgroup with
+`py_to_lambda-codebuild`. CodeBuild packages the function and uploads
+`<lambda_name>.zip` to S3. The `aws_lambda` substack deploys that object.
 
-This stack creates an AWS Lambda function using AWS CodeBuild to package your Python code. It provides a seamless way to build and deploy Python code to AWS Lambda, handling all the necessary build processes through CodeBuild and deploying the resulting package to Lambda.
+## Required arguments
 
-## Variables
+| Name | Purpose |
+|------|---------|
+| `config0_lambda_execgroup_name` | Execgroup containing the function source |
+| `lambda_name` | Function name and base name of the deployment zip |
+| `s3_bucket` | Bucket for the deployment zip |
 
-### Required Variables
+## Build settings
 
-| Name | Description | Default |
-|------|-------------|---------|
-| config0_lambda_execgroup_name | Execution group name for the Lambda deployment | &nbsp; |
-| lambda_name | Lambda function name | &nbsp; |
-| s3_bucket | S3 bucket name | &nbsp; |
+| Argument | Purpose | Default |
+|----------|---------|---------|
+| `build_timeout` | CodeBuild timeout in seconds. The order allows another 600 seconds for queuing and provisioning. | `600` |
+| `compute_type` | CodeBuild compute size | Engine default |
+| `script_name` | Script CodeBuild runs | `docker-to-lambda.sh` |
+| `share_dir` | Parent directory for the build workspace | `/var/tmp/share` |
+| `stateful_id` | Workspace subdirectory and ID passed to the deployment | `_random` |
+| `execution_id` | Build execution ID | `EXECUTION_ID` if set, otherwise `stateful_id` |
+| `cloud_tags_hash` | Encoded cloud tags for the build and deployment | `null` |
+| `aws_default_region` | Build and deployment region | `us-east-1` |
 
-### Optional Variables
+## Function settings
 
-| Name | Description | Default |
-|------|-------------|---------|
-| handler | Lambda function handler | app.handler |
-| runtime | Configuration for runtime | python3.15 |
-| memory_size | Configuration for memory size | 256 |
-| lambda_timeout | Lambda function timeout (seconds) | 900 |
-| lambda_layers | Lambda function layers | &nbsp; |
-| policy_template_hash | IAM policy templates in base64 | &nbsp; |
-| aws_default_region | Default AWS region | us-east-1 |
-| lambda_env_vars_hash | Lambda environment variables in base64 | &nbsp; |
-| cloud_tags_hash | Resource tags for cloud provider | null |
-| stateful_id | Stateful ID for storing the resource code/state | _random |
-| share_dir | Directory for sharing files between containers | /var/tmp/share |
-| script_name | Script name to run in codebuild | docker-to-lambda.sh |
-| build_timeout | Configuration for build timeout | 600 |
-| compute_type | CodeBuild compute size for the build order (AWS BUILD_GENERAL1_SMALL/MEDIUM/LARGE/XLARGE/2XLARGE); unset = the engine's default | &nbsp; |
+| Argument | Purpose | Default |
+|----------|---------|---------|
+| `handler` | Python handler | `app.handler` |
+| `runtime` | Lambda runtime and source of the Python build version | `python3.15` |
+| `memory_size` | Memory in MB | `256` |
+| `lambda_timeout` | Invocation timeout in seconds | `900` |
+| `lambda_layers` | Comma-separated layer ARNs | No layers |
+| `manage_log_group` | Create a separate CloudWatch log group | `false` in the execgroup |
+| `policy_template_hash` | Base64-encoded IAM policy template | CloudWatch Logs permissions |
+| `lambda_env_vars_hash` | Base64-encoded JSON map of environment variables | Empty map |
 
 ## Dependencies
 
-### Substacks
-- [config0-hub:::aws::aws_lambda](http://config0.http.redirects.s3-website-us-east-1.amazonaws.com/assets/stacks/config0-hub/aws_lambda/default)
-
-### Execgroups
-- [config0-hub:::aws::py_to_lambda-codebuild](http://config0.http.redirects.s3-website-us-east-1.amazonaws.com/assets/exec/groups/config0-hub/aws/py_to_lambda-codebuild/default)
-
-### Scripts
-- [config0-hub:::terraform::resource_wrapper](http://config0.http.redirects.s3-website-us-east-1.amazonaws.com/assets/scripts/config0-hub/terraform/resource_wrapper/default)
+- Substack: `config0-hub:::aws::aws_lambda`
+- Build execgroup: `config0-hub:::aws::py_to_lambda-codebuild`
+- Build script: `config0-hub:::aws::codebuild-srcfile`
 
 ## License
 <pre>

@@ -1,8 +1,7 @@
-# An agent server's Tailscale device. On create it reads the device the server
-# joined with at boot and writes nothing in the tailnet. On destroy it deletes
-# that device through the API before the server's own destroy runs: this row
-# is newer than the server row, and delete_resources_by_time removes the
-# newest first. The provider has no resource that deletes a device.
+# The agent server joins the tailnet at boot. This execgroup records the
+# device on create and removes it through the API on destroy. Because
+# delete_resources_by_time removes the newest record first, the device
+# goes before the server.
 
 # The join takes a minute or more after the instance starts. wait_for fits
 # inside the order's 600 s timeout with init and plan.

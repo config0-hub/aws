@@ -34,7 +34,7 @@
 # role; the deny binds every other level.
 
 variable "aws_account_id" {
-  description = "The target account; its Config0 parameters are denied"
+  description = "The target account; its Config0 parameters are denied."
   type        = string
 }
 
@@ -67,6 +67,6 @@ locals {
 }
 
 output "policy" {
-  description = "The inline deny policy JSON, the same at every level"
+  description = "Inline IAM policy JSON for the access grant."
   value       = local.policy
 }

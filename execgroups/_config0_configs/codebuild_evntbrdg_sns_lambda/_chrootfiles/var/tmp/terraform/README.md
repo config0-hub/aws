@@ -1,55 +1,47 @@
-# AWS CodeBuild Notifications Module
+# CodeBuild notifications through SNS
 
-This OpenTofu/Terraform module sets up a notification system that sends AWS CodeBuild state change events to a Lambda function via SNS. The module configures:
+An EventBridge rule sends CodeBuild build state changes to an SNS topic.
+The module subscribes an existing Lambda function in the same account and
+region and grants the topic permission to invoke it.
 
-1. An SNS topic for build notifications
-2. Subscription of a Lambda function to the SNS topic
-3. CloudWatch Event Rule to capture CodeBuild state changes
-4. Necessary IAM permissions
+With `initiator` unset, the rule matches `STOPPED`, `FAILED` and `SUCCEEDED`
+for all projects. Setting `initiator` restricts events to that initiator and
+adds `FAULT` and `TIMED_OUT`. The rule does not filter by project name.
 
-## Usage
+## Example
 
 ```hcl
 module "codebuild_notifications" {
-  source             = "./path/to/module"
+  source = "./path/to/module"
+
   topic_name         = "codebuild-notifications"
   aws_default_region = "us-west-2"
   lambda_name        = "my-notification-handler"
-  cloud_tags         = {
-    Environment = "production"
-    Project     = "my-project"
-  }
 }
 ```
 
 ## Requirements
 
-- OpenTofu >= 1.8.8 or Terraform >= 1.0.0
-- AWS Provider >= 4.0.0
+OpenTofu or Terraform `>= 1.1.0` and `hashicorp/aws ~> 5.0`.
 
-## Variables
+## Inputs
 
-| Name | Description | Type | Default | Required |
-|------|-------------|------|---------|----------|
-| `topic_name` | The name of the SNS topic to which the build notifications will be sent | `string` | n/a | yes |
-| `aws_default_region` | The AWS region where resources will be created (e.g., eu-west-1) | `string` | n/a | yes |
-| `lambda_name` | The name of the Lambda function that will process the SNS notifications | `string` | n/a | yes |
-| `cloud_tags` | Additional tags to apply to created resources | `map(string)` | `{}` | no |
+| Name | Type | Default | Purpose |
+|------|------|---------|---------|
+| `topic_name` | `string` | Required | Name of the new SNS topic |
+| `aws_default_region` | `string` | Required | Region of the rule, topic and function |
+| `lambda_name` | `string` | Required | Function name, not its ARN |
+| `initiator` | `string` | `null` | Value to match in `detail.additional-information.initiator` |
+| `cloud_tags` | `map(string)` | `{}` | Default tags for AWS resources that support tagging |
 
 ## Outputs
 
-| Name | Description |
-|------|-------------|
-| `sns_topic_arn` | ARN of the created SNS topic |
-| `cloudwatch_name` | Name of the CloudWatch event rule |
-| `cloudwatch_arn` | ARN of the CloudWatch event rule |
-| `sns_topic_subscription` | The SNS topic subscription details showing source and destination |
-| `endpoint` | The Lambda endpoint that receives the SNS notifications |
-
-## Notes
-
-- By default, this module captures all CodeBuild projects' state changes (STOPPED, FAILED, SUCCEEDED)
-- To filter for specific CodeBuild projects, you would need to modify the CloudWatch event pattern
+| Name | Value |
+|------|-------|
+| `sns_topic_arn` | SNS topic ARN |
+| `cloudwatch_name`, `cloudwatch_arn` | EventBridge rule name and ARN |
+| `sns_topic_subscription` | `<topic ARN> -> <Lambda ARN>` |
+| `endpoint` | Lambda function ARN |
 
 ## License
 

@@ -1,5 +1,5 @@
 variable "key_name" {
-  description = "Name of the generated EC2 key pair."
+  description = "Name under which EC2 registers the generated RSA public key."
   type        = string
 }
 

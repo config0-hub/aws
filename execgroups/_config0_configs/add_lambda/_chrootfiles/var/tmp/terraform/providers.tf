@@ -5,4 +5,3 @@ provider "aws" {
     tags = local.all_tags
   }
 }
-

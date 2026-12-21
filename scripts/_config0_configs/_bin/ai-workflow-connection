@@ -15,7 +15,7 @@ from config0_stack_runtime.resource_record import record_resource
 from config0_stack_runtime.run_store import write_entry
 
 
-def target(service: str):
+def _target(service: str):
     return boto3.client(service, region_name=env["AWS_DEFAULT_REGION"],
                         config=Config(connect_timeout=5, read_timeout=10, retries={"total_max_attempts": 2}),
                         aws_access_key_id=env["CONFIG0_TARGET_AWS_ACCESS_KEY_ID"],
@@ -23,15 +23,15 @@ def target(service: str):
                         aws_session_token=env["CONFIG0_TARGET_AWS_SESSION_TOKEN"])
 
 
-def credential() -> str:
+def _credential() -> str:
     name = env["AI_SET_NAME"]
-    ssm = target("ssm")
+    ssm = _target("ssm")
     path = f"/config0/{env['CONFIG0_OWNER_ID']}/inputvars/{name}"
     encoded = ssm.get_parameter(Name=path, WithDecryption=True)["Parameter"]["Value"]
     return b64decode(json.loads(b64decode(encoded))[name]).decode()
 
 
-def github(token: str) -> tuple[str, str, dict]:
+def _github(token: str) -> tuple[str, str, dict]:
     match = re.fullmatch(r"https://github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?/?", env["AI_REPOSITORY"])
     if not match:
         raise ValueError("Use the GitHub HTTPS repository URL")
@@ -39,21 +39,21 @@ def github(token: str) -> tuple[str, str, dict]:
     return owner, f"https://api.github.com/repos/{owner}/{repo}", {"Authorization": f"Bearer {token}"}
 
 
-def current_head(api: str, headers: dict) -> str:
+def _current_head(api: str, headers: dict) -> str:
     ref = requests.get(f"{api}/git/ref/heads/{env['AI_BRANCH']}", headers=headers, timeout=30)
     ref.raise_for_status()
     return ref.json()["object"]["sha"]
 
 
 def draft_pr(token: str) -> None:
-    owner, api, headers = github(token)
+    owner, api, headers = _github(token)
     branch, base, head = env["AI_BRANCH"], env["AI_BASE"], env["AI_HEAD"]
     task = env["AI_TASK"]
     response = requests.get(f"{api}/pulls", headers=headers, timeout=30,
                             params={"head": f"{owner}:{branch}", "base": base, "state": "all"})
     response.raise_for_status()
     existing = response.json()
-    if current_head(api, headers) != head:
+    if _current_head(api, headers) != head:
         raise ValueError("The attempt branch moved after acceptance")
     if existing:
         pull = existing[0]
@@ -85,7 +85,7 @@ def notify(webhook: str) -> None:
         raise RuntimeError(f"Notification webhook returned HTTP {reply.status_code}")
 
 
-def linear(token: str, query: str, variables: dict) -> dict:
+def _linear(token: str, query: str, variables: dict) -> dict:
     reply = requests.post("https://api.linear.app/graphql", headers={"Authorization": token},
                           json={"query": query, "variables": variables}, timeout=30)
     reply.raise_for_status()
@@ -97,7 +97,7 @@ def linear(token: str, query: str, variables: dict) -> dict:
 
 def ticket_in(token: str) -> None:
     query = "query($ref: String!) { issue(id: $ref) { id title description } }"
-    issue = linear(token, query, {"ref": env["AI_TICKET"]})["issue"]
+    issue = _linear(token, query, {"ref": env["AI_TICKET"]})["issue"]
     if not issue:
         raise ValueError(f"Linear found no issue for {env['AI_TICKET']}")
     text = issue["title"]
@@ -117,7 +117,7 @@ def ticket_out(token: str) -> None:
     link = re.compile(rf"{re.escape(draft)}\b")
     after = None
     while True:
-        comments = linear(token, query, {"id": issue_id, "after": after})["issue"]["comments"]
+        comments = _linear(token, query, {"id": issue_id, "after": after})["issue"]["comments"]
         if any(link.search(node["body"]) for node in comments["nodes"]):
             return
         if not comments["pageInfo"]["hasNextPage"]:
@@ -126,10 +126,10 @@ def ticket_out(token: str) -> None:
 
     mutation = "mutation($input: CommentCreateInput!) { commentCreate(input: $input) { success } }"
     comment = {"issueId": issue_id, "body": f"Draft pull request: {draft}"}
-    if not linear(token, mutation, {"input": comment})["commentCreate"]["success"]:
+    if not _linear(token, mutation, {"input": comment})["commentCreate"]["success"]:
         raise RuntimeError("Linear did not save the draft link")
 
 
 if __name__ == "__main__":
     actions = {"draft_pr": draft_pr, "notify": notify, "ticket_in": ticket_in, "ticket_out": ticket_out}
-    actions[env["AI_CONNECTION"]](credential())
+    actions[env["AI_CONNECTION"]](_credential())

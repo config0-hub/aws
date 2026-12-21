@@ -8,6 +8,7 @@ terraform {
       source  = "hashicorp/awscc"
       version = "1.106.0"
     }
+
     aws = {
       source = "hashicorp/aws"
       # The aws_key_pair data source takes include_public_key from 4.21.0. No

@@ -49,7 +49,7 @@ def _check_grant(stack):
 
 
 def run(stackargs):
-
+    """Grant access through an IAM-authenticated user in the existing cache group."""
     stack = newStack(stackargs)
 
     stack.parse.add_required(key="grant_id",
@@ -60,8 +60,7 @@ def run(stackargs):
                              tags="tfvar",
                              types="str")
 
-    # level -> statements and access string; the elasticache-access
-    # execgroup's access_policy module carries both per level.
+    # Both levels allow Connect. The access string controls cache commands.
     stack.parse.add_required(key="level",
                              tags="tfvar",
                              types="str",
@@ -71,7 +70,7 @@ def run(stackargs):
                              tags="tfvar",
                              types="str")
 
-    # replication group id or serverless cache name
+    # Use the replication group ID or the serverless cache name.
     stack.parse.add_required(key="cache_name",
                              tags="tfvar",
                              types="str")
@@ -114,9 +113,7 @@ def run(stackargs):
     stack.verify_variables()
 
     role_name = f"config0-access-{stack.grant_id}"
-    # 19 characters, under CreateUser's 40 and inside its user id pattern (no
-    # underscore); the elasticache-access execgroup's access_policy module
-    # derives the same name.
+    # Match the 19-character ID in access_policy. CreateUser forbids underscores.
     cache_user_id = f"c0-{stack.grant_id[:16]}"
 
     tf = TFConstructor(stack=stack,
@@ -143,7 +140,6 @@ def run(stackargs):
         "stack_fqn": stack.stackargs["stack"],
     })
 
-    stack.tf_executor.insert(display=True,
-                             **tf.get())
+    stack.tf_executor.insert(display=True, **tf.get())
 
     return stack.get_results()

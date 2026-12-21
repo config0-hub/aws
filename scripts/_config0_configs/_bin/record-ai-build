@@ -8,7 +8,6 @@ import shlex
 
 from config0_publisher.resource.aws_executor import AWSAsyncExecutor
 from config0_qhost_client import QHostClient
-from config0_stack_runtime import ATTEMPT_GROUP_RESOURCE_TYPE
 from config0_stack_runtime.run_store import write_entry
 
 
@@ -48,7 +47,7 @@ def _build_result() -> dict:
 def _fail_attempt(task: str, attempt: int, reason: str) -> None:
     client = QHostClient.from_run_token(env["QHOST_URL"], env["QHOST_JWT_TOKEN"])
     row = client.get_resource(client.owner_id, env["AI_GROUP"])
-    if not row or row["resource_type"] != ATTEMPT_GROUP_RESOURCE_TYPE:
+    if not row or row["resource_type"] != "attempt_group":
         raise ValueError(f"No attempt group {env['AI_GROUP']}")
     group = row["data"]
     if (group["run_id"], group["name"], group["attempt"], group["status"]) != (env["RUN_ID"], task, attempt, "in_progress"):

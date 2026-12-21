@@ -138,7 +138,7 @@ ADDON_RESOURCE_TYPES = (
 )
 
 
-def addon_resource_record_id(addon_id, resource_type, key):
+def _addon_resource_record_id(addon_id, resource_type, key):
     """``md5("addon_resource:" + addon_id + ":" + resource_type + ":" + key)``."""
     if not addon_id or not key:
         raise ValueError("addon_resource_record_id needs addon_id and key")
@@ -178,7 +178,7 @@ def _github_stored_webhook_url(webhook_url):
     return f"{webhook_url.rstrip('/')}/{os.environ['TRIGGER_ID']}"
 
 
-def fetch_pinned_source(repo_url, git_ref, dest_root, urlopen=urllib.request.urlopen):
+def _fetch_pinned_source(repo_url, git_ref, dest_root, urlopen=urllib.request.urlopen):
     """Download the repository tree at exactly ``git_ref`` without git.
 
     GitHub serves ``git archive`` tarballs at codeload for a commit sha. The
@@ -211,7 +211,7 @@ def fetch_pinned_source(repo_url, git_ref, dest_root, urlopen=urllib.request.url
     return os.path.join(dest_root, top)
 
 
-class OpenciTfAddonStage(ResourceCmdHelper):
+class _OpenciTfAddonStage(ResourceCmdHelper):
     """Run one openci-tf config0-addon install/removal stage."""
 
     def __init__(self):
@@ -242,7 +242,7 @@ class OpenciTfAddonStage(ResourceCmdHelper):
 
     def checkout(self):
         """Fetch the pinned openci-tf source; return its directory."""
-        return fetch_pinned_source(
+        return _fetch_pinned_source(
             os.environ["OPENCI_TF_REPO_URL"],
             os.environ["OPENCI_TF_GIT_REF"],
             OnDiskTmpDir().get(),
@@ -256,9 +256,10 @@ class OpenciTfAddonStage(ResourceCmdHelper):
     def _ssm_delete(self, name):
         try:
             self.ssm.delete_parameter(Name=name)
-            self.logger.debug(f"deleted SSM parameter {name}")
         except self.ssm.exceptions.ParameterNotFound:
             self.logger.debug(f"SSM parameter {name} already absent")
+        else:
+            self.logger.debug(f"deleted SSM parameter {name}")
 
     def _ssm_optional(self, name, decrypt=False):
         try:
@@ -307,7 +308,7 @@ class OpenciTfAddonStage(ResourceCmdHelper):
         written by create_record / the install stack, not here.
         """
         values = {
-            "_id": addon_resource_record_id(ADDON_ID, resource_type, key),
+            "_id": _addon_resource_record_id(ADDON_ID, resource_type, key),
             "resource_type": resource_type,
             "addon_id": ADDON_ID,
             "addon": ADDON,
@@ -695,11 +696,12 @@ class OpenciTfAddonStage(ResourceCmdHelper):
         )
         try:
             urllib.request.urlopen(request)
-            print(f"deleted GitHub webhook {hook_id} on {repo}")
         except urllib.error.HTTPError as error:
             if error.code != 404:
                 raise
             print(f"GitHub webhook {hook_id} on {repo} already absent")
+        else:
+            print(f"deleted GitHub webhook {hook_id} on {repo}")
 
     def _list_repo_hooks(self, repo, token):
         """The repo's webhooks (single page). A 100+ listing is not
@@ -848,5 +850,5 @@ class OpenciTfAddonStage(ResourceCmdHelper):
 
 
 if __name__ == "__main__":
-    main = OpenciTfAddonStage()
+    main = _OpenciTfAddonStage()
     main.run()

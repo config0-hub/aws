@@ -15,10 +15,15 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """
 
+from textwrap import indent
+
+import yaml
+
 from config0_publisher.terraform import TFConstructor
 
 
 class _BuildSpecs:
+    """Assemble the buildspec when the caller supplies no complete template."""
 
     def __init__(self, stack):
         self.stack = stack
@@ -49,9 +54,7 @@ class _BuildSpecs:
             self.postbuild = self._default_postbuild()
 
     def _add_build_lines(self, lines):
-        for line in lines:
-            self.contents = self.contents + ' '*7 + f'- {line}'
-            self.contents = self.contents + "\n"
+        self.contents += indent(yaml.safe_dump(lines, width=float("inf")), " " * 7)
 
     def _default_base(self):
         self.contents = '''
@@ -63,14 +66,13 @@ env:
     AWS_ACCOUNT_ID: ${aws_account_id}
     S3_BUCKET: ${s3_bucket}
 '''
-        # parameter-store is optional; phases: is not. Returning before it left
-        # a buildspec with no phases whenever ssm_params_hash was absent.
+        # Always emit phases, even when the build reads no SSM parameters.
         if self.ssm_params:
-            self.contents = self.contents + ' '*2 + 'parameter-store:'
+            self.contents = self.contents + ' ' * 2 + 'parameter-store:'
             self.contents = self.contents + "\n"
 
             for key, value in self.ssm_params.items():
-                self.contents = self.contents + ' '*4 + f'{key}: {value}'
+                self.contents = self.contents + ' ' * 4 + f'{key}: {value}'
                 self.contents = self.contents + "\n"
 
         self.contents = self.contents + 'phases:'
@@ -94,10 +96,8 @@ env:
         if self.stack.get_attr("docker_registry") == "ecr":
             lines.append('aws ecr get-login-password --region $AWS_DEFAULT_REGION | docker login --username AWS --password-stdin $AWS_ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com')
 
-        # One $: the buildspec is base64-decoded and placeholder-replaced by the
-        # execgroup, never rendered as a Terraform template, so $$ reaches the
-        # shell and expands to its PID, clobbering the COMMIT_HASH the
-        # trigger-codebuild Lambda passes in.
+        # The execgroup replaces named placeholders, not shell expressions.
+        # A second dollar sign would expand to the shell PID and corrupt COMMIT_HASH.
         lines.append(
             'export COMMIT_HASH=${COMMIT_HASH:=$CODEBUILD_RESOLVED_SOURCE_VERSION}')
         lines.append('mkdir -p ~/.ssh')
@@ -179,10 +179,9 @@ env:
 
 
 def run(stackargs):
-    # instantiate authoring stack
+    """Declare the CodeBuild project and pass its encoded buildspec to Terraform."""
     stack = newStack(stackargs)
 
-    # Add default variables
     stack.parse.add_required(key="s3_bucket",
                              tags="tfvar,db",
                              types="str")
@@ -195,7 +194,6 @@ def run(stackargs):
                              tags="tfvar,db",
                              types="str")
 
-    # hashes that needed to be convered by _BuildSpec class
     stack.parse.add_optional(key="image_type",
                              default='LINUX_CONTAINER',
                              tags="tfvar,db",
@@ -228,7 +226,7 @@ def run(stackargs):
 
     stack.parse.add_optional(key="description",
                              tags="tfvar",
-                             types="str")  # testtest777
+                             types="str")
 
     stack.parse.add_optional(key="buildspec_hash",
                              tags="tfvar",
@@ -256,8 +254,8 @@ def run(stackargs):
                              tags="tfvar,resource,db,tf_exec_env",
                              types="str")
 
-    # VPC placement: all three or none. Unset is None, never the string "null",
-    # which is truthy in the rewrite and reached Terraform as vpc_id = "null".
+    # Terraform configures the VPC only when all three inputs are present.
+    # Use None for missing IDs because the string "null" is truthy.
     stack.parse.add_optional(key="subnet_ids",
                              default=None)
 
@@ -271,14 +269,11 @@ def run(stackargs):
                              tags="db",
                              types="str")
 
-    # Add execgroup
     stack.add_execgroup("config0-hub:::aws::codebuild",
                         "tf_execgroup")
 
-    # Add substack
     stack.add_substack('config0-hub:::config0_core::tf_executor')
 
-    # Initialize Variables in stack
     stack.init_variables()
     stack.init_execgroups()
     stack.init_substacks()
@@ -316,9 +311,7 @@ def run(stackargs):
 
     stack.set_variable("timeout", 1800)
 
-    # use the terraform constructor
-    # the codebuild execgroup's module (cloudposse/codebuild/aws 2.0.2) needs
-    # OpenTofu >= 1.3; 1.13.11 is the newest OpenTofu release.
+    # The cloudposse/codebuild/aws module requires OpenTofu 1.3 or later.
     tf = TFConstructor(stack=stack,
                        provider="aws",
                        execgroup_name=stack.tf_execgroup.name,
@@ -337,8 +330,6 @@ def run(stackargs):
                     "arn",
                     "project_name"])
 
-    # finalize the tf_executor
-    stack.tf_executor.insert(display=True,
-                             **tf.get())
+    stack.tf_executor.insert(display=True, **tf.get())
 
     return stack.get_results()

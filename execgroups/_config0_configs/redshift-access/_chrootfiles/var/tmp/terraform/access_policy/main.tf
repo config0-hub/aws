@@ -31,37 +31,37 @@
 # Every statement names a cluster ARN, so the policy carries no "*" resource.
 
 variable "level" {
-  description = "The grant's Redshift access level: connect"
+  description = "The grant's Redshift access level: connect."
   type        = string
 }
 
 variable "role_name" {
-  description = "The grant's role name; the database user is derived from it"
+  description = "The grant's role name; the database user is derived from it."
   type        = string
 }
 
 variable "redshift_cluster" {
-  description = "The target Redshift cluster identifier"
+  description = "The target Redshift cluster identifier."
   type        = string
 }
 
 variable "db_name" {
-  description = "The one database the credentials log on to"
+  description = "The one database the credentials log on to."
   type        = string
 }
 
 variable "db_groups" {
-  description = "Existing database groups the user joins at log on; may be empty"
+  description = "Existing database groups the user joins at log on; may be empty."
   type        = list(string)
 }
 
 variable "aws_account_id" {
-  description = "Account the cluster lives in"
+  description = "Account the cluster lives in."
   type        = string
 }
 
 variable "aws_default_region" {
-  description = "Region the cluster lives in"
+  description = "Region the cluster lives in."
   type        = string
 }
 
@@ -121,6 +121,6 @@ locals {
 }
 
 output "policy" {
-  description = "The inline permissions policy JSON for the grant's level"
+  description = "Inline IAM policy JSON for the access grant."
   value       = local.policy
 }

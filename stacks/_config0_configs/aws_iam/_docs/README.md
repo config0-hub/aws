@@ -1,37 +1,34 @@
-# AWS IAM Credentials Stack
+# IAM user and credentials
 
-## Description
+`aws_iam` creates an IAM user under `/system/`, an access key and an attached
+policy. The stack uses the policy name for the `credentials` resource record.
 
-This stack creates AWS IAM credentials with customizable policies. It generates IAM access keys and secrets, applying a specified policy or using default permissions for AWS services like S3, Lambda, ECR, EC2, SSM, EKS, and RDS.
+## Arguments
 
-## Variables
+| Name | Purpose | Default |
+|------|---------|---------|
+| `iam_name` | IAM username | Required |
+| `policy_name` | Name of the managed IAM policy | Required |
+| `aws_default_region` | AWS region | `eu-west-1` |
+| `policy_hash` | Base64-encoded JSON policy document | Unset |
+| `allows_hash` | Base64-encoded JSON list of allow statements | Unset |
+| `denies_hash` | Base64-encoded JSON list of deny statements | Unset |
 
-### Required
+## How the stack selects the policy
 
-| Name | Description | Default |
-|------|-------------|---------|
-| iam_name | SSH key identifier for resource access | &nbsp; |
-| policy_name | Name of the IAM policy to be created | &nbsp; |
+A complete `policy_hash` takes precedence over both statement lists.
+Otherwise, supplying either list replaces the default statement. Each list
+entry supplies `actions` and `resources`. The stack adds denies first, then
+allows. A deny list alone adds no allow statement.
 
-### Optional
-
-| Name | Description | Default |
-|------|-------------|---------|
-| aws_default_region | Default AWS region | eu-west-1 |
-| policy_hash | Base64 encoded IAM policy document | &nbsp; |
-| allows_hash | Base64 encoded list of policy allow statements | &nbsp; |
-| denies_hash | Base64 encoded list of policy deny statements | &nbsp; |
+Without any policy argument, the stack allows all S3, Lambda, ECR, EC2, SSM,
+EKS and RDS actions on all resources.
 
 ## Dependencies
 
-### Substacks
-- [config0-hub:::config0_core::tf_executor](http://config0.http.redirects.s3-website-us-east-1.amazonaws.com/assets/stacks/config0-hub/tf_executor/default)
-
-### Execgroups
-- [config0-hub:::aws::iam-keys](http://config0.http.redirects.s3-website-us-east-1.amazonaws.com/assets/exec/groups/config0-hub/aws/iam-keys/default)
-
-### Scripts
-- [config0-hub:::terraform::resource_wrapper](http://config0.http.redirects.s3-website-us-east-1.amazonaws.com/assets/scripts/config0-hub/terraform/resource_wrapper/default)
+- Substack: `config0-hub:::config0_core::tf_executor`
+- Execgroup: `config0-hub:::aws::iam-keys`
+- Execgroup script: `config0-hub:::terraform::resource_wrapper`
 
 ## License
 <pre>

@@ -1,3 +1,4 @@
+# The resource_wrapper script supplies the S3 backend at run time.
 terraform {
   required_version = ">= 1.5"
 
@@ -7,10 +8,6 @@ terraform {
       version = "~> 6.0"
     }
   }
-
-  # Backend is injected by the platform's terraform resource_wrapper
-  # (S3-backed, target account/region) — no backend block is authored here,
-  # matching every other execgroup under src/authoring/aws/execgroups/.
 }
 
 provider "aws" {

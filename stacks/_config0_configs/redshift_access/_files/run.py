@@ -57,7 +57,7 @@ def _check_grant(stack):
 
 
 def run(stackargs):
-
+    """Grant access to one Redshift database and the named database groups."""
     stack = newStack(stackargs)
 
     stack.parse.add_required(key="grant_id",
@@ -68,8 +68,6 @@ def run(stackargs):
                              tags="tfvar",
                              types="str")
 
-    # level -> statements; the redshift-access execgroup's access_policy
-    # module carries the statements per level.
     stack.parse.add_required(key="level",
                              tags="tfvar",
                              types="str",
@@ -87,7 +85,7 @@ def run(stackargs):
                              tags="tfvar",
                              types="str")
 
-    # comma-separated; existing database groups the user joins at log on
+    # Terraform expects a list, but the grant record keeps the comma-separated names.
     stack.parse.add_optional(key="db_groups",
                              types="str",
                              default="")
@@ -146,7 +144,6 @@ def run(stackargs):
         "stack_fqn": stack.stackargs["stack"],
     })
 
-    stack.tf_executor.insert(display=True,
-                             **tf.get())
+    stack.tf_executor.insert(display=True, **tf.get())
 
     return stack.get_results()

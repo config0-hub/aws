@@ -1,9 +1,9 @@
 variable "tailscale_tag" {
-  description = "The tag the tailnet policy must own and grant, e.g. tag:config0"
+  description = "Tag to check in tagOwners, network grants and SSH rules."
   type        = string
 }
 
 variable "ssh_login" {
-  description = "The OS login the policy's ssh accept rule must name, e.g. ubuntu"
+  description = "OS username the SSH accept rule must allow, for example ubuntu."
   type        = string
 }

@@ -19,7 +19,7 @@ from config0_publisher.terraform import TFConstructor
 
 
 def _get_default_policy(stack):
-
+    """Replace the default statement if the caller supplies any allows or denies."""
     actions = [
         "s3:*",
         "lambda:*",
@@ -72,8 +72,7 @@ def _get_default_policy(stack):
 
 
 def run(stackargs):
-
-    # instantiate authoring stack
+    """Declare an IAM user, its access key and an attached policy."""
     stack = newStack(stackargs)
 
     stack.parse.add_required(key="iam_name",
@@ -89,7 +88,7 @@ def run(stackargs):
                              tags="tfvar,db,resource,tf_exec_env",
                              types="str")
 
-    # if policy_hash is set, we ignore allows_hash and denies_hash
+    # A complete policy takes precedence over individual statements.
     stack.parse.add_optional(key="policy_hash")
     stack.parse.add_optional(key="allows_hash")
     stack.parse.add_optional(key="denies_hash")
@@ -97,10 +96,8 @@ def run(stackargs):
     stack.add_execgroup("config0-hub:::aws::iam-keys",
                         "tf_execgroup")
 
-    # Add substack
     stack.add_substack('config0-hub:::config0_core::tf_executor')
 
-    # Initialize
     stack.init_variables()
     stack.init_execgroups()
     stack.init_substacks()
@@ -119,14 +116,14 @@ def run(stackargs):
 
     stack.verify_variables()
 
-    # use the terraform constructor
     tf = TFConstructor(stack=stack,
                        provider="aws",
+                       terraform_type="aws_iam_access_key",
                        execgroup_name=stack.tf_execgroup.name,
                        resource_name=stack.policy_name,
                        resource_type="credentials")
 
-    tf.include(values={"cred_type": "aws"})
+    tf.include(keys=["id", "secret"], values={"cred_type": "aws"})
 
     tf.include(maps={
         "values": {
@@ -137,8 +134,6 @@ def run(stackargs):
 
     tf.exclude(keys=["ses_smtp_password_v4"])
 
-    # finalize the tf_executor
-    stack.tf_executor.insert(display=True,
-                             **tf.get())
+    stack.tf_executor.insert(display=True, **tf.get())
 
     return stack.get_results()

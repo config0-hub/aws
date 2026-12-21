@@ -1,17 +1,6 @@
-# ---------------------------------------------------------------------------
-# The three Lambdas. Their zips are produced by the lambda-build order (the
-# ssm_ec2_exec_eventbridge_lambda_build execgroup runs docker-to-lambda.sh
-# under CodeBuild and uploads starter/callback/fallback.zip to the dedicated
-# artifacts bucket under an execution-scoped key prefix). This install order
-# references those objects by s3_bucket + s3_key — the add_lambda pattern
-# (var.s3_bucket / var.s3_key_*, no aws_s3_object, no local file, no
-# source_code_hash). Terraform sees a changed s3_key when a fresh build lands
-# under a new prefix and rolls the new code out to the function.
-#
-# Env vars are passed here and read fail-fast with os.environ[...] in the
-# handlers. AWS_REGION is a reserved Lambda key the runtime sets itself, so it
-# is NOT set here — the handlers read it from the runtime environment.
-# ---------------------------------------------------------------------------
+# The lambda-build order uploads three zip files under a new S3 prefix for
+# each execution. A changed object key tells Terraform to update the code.
+# Lambda supplies AWS_REGION to the handlers at runtime.
 
 resource "aws_lambda_function" "starter" {
   function_name = local.starter_function_name
@@ -30,11 +19,9 @@ resource "aws_lambda_function" "starter" {
     }
   }
 
-  depends_on = [
-    aws_cloudwatch_log_group.starter,
-  ]
-
   tags = local.tags
+
+  depends_on = [aws_cloudwatch_log_group.starter]
 }
 
 resource "aws_lambda_function" "callback" {
@@ -52,11 +39,9 @@ resource "aws_lambda_function" "callback" {
     }
   }
 
-  depends_on = [
-    aws_cloudwatch_log_group.callback,
-  ]
-
   tags = local.tags
+
+  depends_on = [aws_cloudwatch_log_group.callback]
 }
 
 resource "aws_lambda_function" "fallback" {
@@ -74,9 +59,7 @@ resource "aws_lambda_function" "fallback" {
     }
   }
 
-  depends_on = [
-    aws_cloudwatch_log_group.fallback,
-  ]
-
   tags = local.tags
+
+  depends_on = [aws_cloudwatch_log_group.fallback]
 }

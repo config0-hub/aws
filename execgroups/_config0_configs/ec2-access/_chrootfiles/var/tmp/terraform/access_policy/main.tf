@@ -20,22 +20,22 @@
 #   ssm-guiconnect: https://docs.aws.amazon.com/service-authorization/latest/reference/list_ssm-guiconnect.html
 
 variable "level" {
-  description = "The grant's EC2 access level: session, port_forward, ssh (ec2) or rdp (ec2_windows)"
+  description = "The grant's EC2 access level: session, port_forward, ssh (ec2) or rdp (ec2_windows)."
   type        = string
 }
 
 variable "instance_id" {
-  description = "The target EC2 instance id"
+  description = "EC2 instance ID."
   type        = string
 }
 
 variable "aws_account_id" {
-  description = "Account the instance lives in"
+  description = "Account the instance lives in."
   type        = string
 }
 
 variable "aws_default_region" {
-  description = "Region the instance lives in"
+  description = "Region the instance lives in."
   type        = string
 }
 
@@ -225,6 +225,6 @@ locals {
 }
 
 output "policy" {
-  description = "The inline permissions policy JSON for the grant's level"
+  description = "Inline IAM policy JSON for the access grant."
   value       = local.policy
 }

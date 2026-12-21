@@ -10,6 +10,7 @@ def run(stackargs):
     stack.parse.add_required(key="project_path", types="list")
     stack.parse.add_required(key="project_wait_seconds", types="int")
     stack.parse.add_optional(key="project_request", types="dict")
+    stack.parse.add_optional(key="park_while_waiting", types="bool", default=False)
     stack.add_script("config0-hub:::aws::add-project", "start_project")
     stack.add_script("config0-hub:::aws::remove-project", "remove_trial")
     stack.add_script("config0-hub:::aws::project-status", "read_project")
@@ -23,7 +24,8 @@ def run(stackargs):
     if not path or seconds <= 0:
         raise ValueError("A project wait needs a store path and a positive wait in seconds")
     action = stack.project_action
-    common = {"PROJECT_PATH": json.dumps(path), "PROJECT_DEADLINE": str(int(time.time()) + seconds)}
+    deadline = int(time.time()) + seconds
+    common = {"PROJECT_PATH": json.dumps(path), "PROJECT_DEADLINE": str(deadline)}
     if action == "remove":
         added = stack.run_store.get([*path, "add"])
         if not added:
@@ -33,6 +35,17 @@ def run(stackargs):
     elif action == "add":
         stack.start_project.run(retries=1, timeout=600,
                                 env_vars={**common, "PROJECT_REQUEST": json.dumps(stack.project_request)})
+        if stack.park_while_waiting:
+            stack.add_jiffy_cli(order_type="check-wait::api",
+                                role="check/wait/run",
+                                pargs="check wait run",
+                                jkwargs={},
+                                overide_values={"project_path": path, "project_deadline": deadline},
+                                park_while_waiting=True,
+                                retries=1,
+                                display=True,
+                                human_description="Wait for the run returned by Add Project")
+            return stack.get_results()
     elif action == "replay":
         request = {"project_id": stack.project_request["project_id"]}
         stack.replay_project.run(retries=1, timeout=600, env_vars={**common, "PROJECT_REQUEST": json.dumps(request)})

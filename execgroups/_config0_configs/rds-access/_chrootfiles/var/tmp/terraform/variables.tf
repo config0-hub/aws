@@ -1,40 +1,40 @@
 variable "aws_default_region" {
-  description = "Region of the DB instance or Aurora cluster"
+  description = "Region of the DB instance or Aurora cluster."
   type        = string
 }
 
 variable "aws_account_id" {
-  description = "Account of the DB instance or Aurora cluster; builds the trust principal"
+  description = "Target AWS account ID used to build the trusted role ARN."
   type        = string
 }
 
 variable "db_resource_id" {
-  description = "The DB instance's DbiResourceId (db-...) or the Aurora cluster's DbClusterResourceId (cluster-...)"
+  description = "The DB instance's DbiResourceId (db-...) or the Aurora cluster's DbClusterResourceId (cluster-...)."
   type        = string
 }
 
 variable "grant_id" {
-  description = "The grant id, 32 lowercase hex; names the role and the database user"
+  description = "Grant ID used to name the IAM role and database user."
   type        = string
 }
 
 variable "grantee_owner_id" {
-  description = "The grantee's owner id; the trust policy's sts:SourceIdentity"
+  description = "Config0 owner ID the grantee must supply as sts:SourceIdentity."
   type        = string
 }
 
 variable "level" {
-  description = "The grant's RDS access level: connect, read_only or read_write"
+  description = "The grant's RDS access level: connect, read_only or read_write."
   type        = string
 }
 
 variable "end_time" {
-  description = "UTC ISO 8601 end of the grant"
+  description = "UTC timestamp in RFC 3339 format. The role stops accepting new sessions at this time."
   type        = string
 }
 
 variable "cloud_tags" {
-  description = "Additional tags to apply to all resources as a map"
+  description = "Additional tags for resources that support tagging."
   type        = map(string)
   default     = {}
 }

@@ -17,8 +17,7 @@ import re
 
 from config0_publisher.terraform import TFConstructor
 
-# target_kind -> level set. Fixed per stack version; the ec2-access execgroup's
-# access_policy module carries the statements per level.
+# The target kind limits the levels the ec2-access policy can grant.
 KIND_LEVELS = {
     "ec2": ("session", "port_forward", "ssh"),
     "ec2_windows": ("rdp",),
@@ -49,7 +48,7 @@ def _check_grant(stack):
 
 
 def run(stackargs):
-
+    """Validate the target and record the instance ID with the grant."""
     stack = newStack(stackargs)
 
     stack.parse.add_required(key="grant_id",
@@ -64,7 +63,7 @@ def run(stackargs):
                              types="str",
                              choices=["ec2", "ec2_windows"])
 
-    # every level of both kinds; _check_grant holds each kind to its own set
+    # Parse the full list here. _check_grant rejects levels for the wrong kind.
     stack.parse.add_required(key="level",
                              tags="tfvar",
                              types="str",
@@ -124,7 +123,6 @@ def run(stackargs):
         "stack_fqn": stack.stackargs["stack"],
     })
 
-    stack.tf_executor.insert(display=True,
-                             **tf.get())
+    stack.tf_executor.insert(display=True, **tf.get())
 
     return stack.get_results()

@@ -1,9 +1,5 @@
-# ---------------------------------------------------------------------------
-# S3 bucket for SSM native command output (stdout/stderr) + (later, Phase 2)
-# payload staging. Locked down: no public access, SSE, TLS-only, 30-day
-# expiration. force_destroy so the Phase 1 hand-rolled verification instance
-# can be torn down without hand-emptying the bucket first.
-# ---------------------------------------------------------------------------
+# Store payloads and command output in one private bucket. Objects expire
+# after s3_log_expiration_days. Destroying the bucket also removes its contents.
 
 resource "aws_s3_bucket" "logs" {
   bucket        = local.bucket_name
@@ -55,18 +51,10 @@ resource "aws_s3_bucket_lifecycle_configuration" "logs" {
   }
 }
 
-# Deny non-TLS access everywhere, and grant only the same-account PutObject
-# needed for SSM native-output delivery (OutputS3BucketName/OutputS3KeyPrefix
-# = native-output/, written by the SSM agent under the instance role's own
-# identity). F4 remediation: this used to be a bucket-wide
-# SameAccountReadWrite statement that also delegated GetObject and ListBucket
-# — neither is needed here; reads (payload/manifest) are covered by the
-# instance role's own scoped identity policy in iam.tf, not by this
-# resource policy.
+# Require TLS and allow same-account writes under native-output/.
+# The instance role in iam.tf grants access to the payload and manifest.
 resource "aws_s3_bucket_policy" "logs" {
   bucket = aws_s3_bucket.logs.id
-
-  depends_on = [aws_s3_bucket_public_access_block.logs]
 
   policy = jsonencode({
     Version = "2012-10-17"
@@ -97,4 +85,6 @@ resource "aws_s3_bucket_policy" "logs" {
       }
     ]
   })
+
+  depends_on = [aws_s3_bucket_public_access_block.logs]
 }

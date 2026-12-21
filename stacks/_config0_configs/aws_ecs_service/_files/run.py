@@ -19,22 +19,19 @@ from config0_publisher.terraform import TFConstructor
 
 
 def run(stackargs):
-
-    # instantiate authoring stack
+    """Declare a Fargate service and its cluster with ECS Exec enabled."""
     stack = newStack(stackargs)
 
-    # Add default variables
     stack.parse.add_required(key="subnet_ids")
 
     stack.parse.add_required(key="sg_id",
                              types="str")
 
-    # the cluster name; ecs_access takes it as ecs_cluster
+    # ecs_access identifies the target by both cluster and service name.
     stack.parse.add_required(key="ecs_cluster",
                              tags="resource,tf_exec_env,db,tfvar",
                              types="str")
 
-    # the service name; ecs_access takes it as ecs_service
     stack.parse.add_optional(key="ecs_service",
                              default=None,
                              tags="tfvar,db",
@@ -60,14 +57,11 @@ def run(stackargs):
                              tags="tfvar,db,resource,tf_exec_env",
                              types="str")
 
-    # add execgroup
     stack.add_execgroup("config0-hub:::aws::ecs_service",
                         "tf_execgroup")
 
-    # add substack
     stack.add_substack("config0-hub:::config0_core::tf_executor")
 
-    # initialize
     stack.init_variables()
     stack.init_execgroups()
     stack.init_substacks()
@@ -82,7 +76,7 @@ def run(stackargs):
                        tags="tfvar",
                        types="list")
 
-    # the service defaults to the cluster's name
+    # Use the cluster name when the caller omits the service name.
     if not stack.get_attr("ecs_service"):
         stack.set_variable("ecs_service",
                            stack.ecs_cluster,
@@ -91,7 +85,6 @@ def run(stackargs):
 
     stack.set_variable("timeout", 1800)
 
-    # use the terraform constructor (helper)
     tf = TFConstructor(stack=stack,
                        execgroup_name=stack.tf_execgroup.name,
                        provider="aws",
@@ -115,7 +108,6 @@ def run(stackargs):
 
     tf.output(keys=output_keys)
 
-    # finalize the tf_executor
     stack.tf_executor.insert(display=True, **tf.get())
 
     return stack.get_results()

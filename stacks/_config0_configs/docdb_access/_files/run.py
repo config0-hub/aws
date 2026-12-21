@@ -2,8 +2,9 @@
 
 One grant is one internal project, c0-access-<grant id>, and this stack runs
 once for it, in two steps. First the docdb-access-user script group runs on
-an existing host in the cluster's VPC, through the ssm_ec2_exec install
-install_name selects, and creates the $external user whose name is the grant
+an existing host in the cluster's VPC, through the
+ssm_ec2_exec_eventbridge_install record selected by install_name, and
+creates the $external user whose name is the grant
 role's ARN, authenticated by MONGODB-AWS, with read or readWrite on db_name.
 Then the docdb-access execgroup creates the role config0-access-<grant id>,
 trusted by config0-executor-remote for the grantee only until end_time. The
@@ -37,10 +38,10 @@ END_TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 
 def _check_master_user_secret_arn(stack):
-    """The secret DocumentDB made for a cluster's master login, in the grant's
-    account and region: DocumentDB runs on the RDS management API, which names
-    a cluster's secret rds!cluster-<id>, and the host's instance role reads
-    only rds!db- and rds!cluster- secrets."""
+    """Check the cluster secret ARN against the grant's account and region.
+
+    DocumentDB uses the rds!cluster- prefix from the RDS management API.
+    """
     prefix = (f"arn:aws:secretsmanager:{stack.aws_default_region}:{stack.aws_account_id}"
               ":secret:rds!cluster-")
     if not stack.master_user_secret_arn.startswith(prefix):
@@ -56,7 +57,7 @@ def _check_grant(stack):
 
 
 def run(stackargs):
-
+    """Create the DocumentDB user before granting access through its IAM role."""
     stack = newStack(stackargs)
 
     stack.parse.add_required(key="grant_id",
@@ -67,8 +68,7 @@ def run(stackargs):
                              tags="tfvar",
                              types="str")
 
-    # level -> the DocumentDB role on db_name: read or readWrite. The
-    # docdb-access-user script applies it; the IAM role is the same.
+    # The level changes the database permissions, not the IAM role.
     stack.parse.add_required(key="level",
                              types="str",
                              choices=["read", "read_write"])
@@ -86,15 +86,15 @@ def run(stackargs):
     stack.parse.add_required(key="db_name",
                              types="str")
 
-    # hostname of the server record in the VPC the script runs on
+    # The script runs on an existing host in the cluster's VPC.
     stack.parse.add_required(key="host",
                              types="str")
 
-    # selects the ssm_ec2_exec_eventbridge install the host order runs through
+    # Select the EventBridge executor installation for the host order.
     stack.parse.add_required(key="install_name",
                              types="str")
 
-    # the target docdb row's: the secret that holds the cluster's admin login
+    # Pass the secret ARN from the docdb record, not the admin login.
     stack.parse.add_required(key="master_user_secret_arn",
                              types="str")
 
@@ -129,7 +129,6 @@ def run(stackargs):
     role_name = f"config0-access-{stack.grant_id}"
     role_arn = f"arn:aws:iam::{stack.aws_account_id}:role/{role_name}"
 
-    # The script logs on with the login it reads from the secret.
     env_vars = {
         "METHOD": "create",
         "DB_ENDPOINT": stack.db_endpoint,
@@ -177,7 +176,6 @@ def run(stackargs):
         "stack_fqn": stack.stackargs["stack"],
     })
 
-    stack.tf_executor.insert(display=True,
-                             **tf.get())
+    stack.tf_executor.insert(display=True, **tf.get())
 
     return stack.get_results()

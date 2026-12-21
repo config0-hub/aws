@@ -1,50 +1,57 @@
-# AWS CodeBuild
+# AWS CodeBuild project
 
-## Description
-This stack creates and configures an AWS CodeBuild project with customizable environment settings, build specifications, and integration with various Docker registries. It handles the generation of buildspec files and sets up the necessary infrastructure for CI/CD pipelines within AWS.
+`aws_codebuild` creates a project with no source checkout. The default
+buildspec fetches `GIT_URL`, checks out `COMMIT_HASH`, then builds and pushes
+a Docker image. Supply `buildspec_hash` to replace the whole buildspec, or
+supply individual phases to replace just those commands.
 
-## Variables
+## Required arguments
 
-### Required Variables
+| Name | Purpose |
+|------|---------|
+| `codebuild_name` | Project and IAM service role name |
+| `s3_bucket` | S3 bucket for build logs |
+| `s3_bucket_output` | S3 bucket the service role may use for build output |
 
-| Name | Description | Default |
-|------|-------------|---------|
-| s3_bucket | S3 bucket name | &nbsp; |
-| s3_bucket_output | S3 bucket name for outputs | &nbsp; |
-| codebuild_name | CodeBuild project name | &nbsp; |
-| security_group_id | Security group ID | null |
+## Build settings
 
-### Optional Variables
+| Argument | Purpose | Default |
+|----------|---------|---------|
+| `image_type` | Build environment type | `LINUX_CONTAINER` |
+| `build_image` | Container image | `aws/codebuild/standard:8.0` |
+| `build_timeout` | Build timeout in minutes | `444` |
+| `compute_type` | CodeBuild compute size | `BUILD_GENERAL1_SMALL` |
+| `privileged_mode` | Enable Docker builds inside the container | `true` |
+| `description` | Project description | `Codebuild project <codebuild_name>` |
+| `docker_registry` | Registry for the default build commands, `ecr` or `dockerhub` | `ecr` |
+| `aws_default_region` | Region for the project | `eu-west-1` |
 
-| Name | Description | Default |
-|------|-------------|---------|
-| image_type | Configuration for image type | LINUX_CONTAINER |
-| build_image | Configuration for build image | aws/codebuild/standard:8.0 |
-| build_timeout | Configuration for build timeout | 444 |
-| compute_type | Configuration for compute type | BUILD_GENERAL1_SMALL |
-| privileged_mode | Configuration for privileged mode (choices: true, false) | true |
-| codebuild_env_vars_hash | Environment variables for CodeBuild in base64 format | &nbsp; |
-| description | Configuration for description | &nbsp; |
-| buildspec_hash | Buildspec configuration in base64 format | &nbsp; |
-| prebuild_hash | Pre-build commands in base64 format | &nbsp; |
-| build_hash | Build commands in base64 format | &nbsp; |
-| postbuild_hash | Post-build commands in base64 format | &nbsp; |
-| ssm_params_hash | SSM parameters in base64 format | &nbsp; |
-| docker_registry | Docker registry URL | &nbsp; |
-| aws_default_region | Default AWS region | eu-west-1 |
-| subnet_ids | Subnet ID list | null |
-| vpc_id | VPC network identifier | null |
+## Buildspec and environment
+
+The following arguments accept base64-encoded values. Omit an individual
+phase to use its default commands. `buildspec_hash` bypasses phase generation
+and the generated Parameter Store section.
+
+| Argument | Decoded value |
+|----------|---------------|
+| `buildspec_hash` | Complete buildspec text |
+| `prebuild_hash` | JSON list of `pre_build` commands |
+| `build_hash` | JSON list of `build` commands |
+| `postbuild_hash` | JSON list of `post_build` commands |
+| `ssm_params_hash` | JSON map of environment names to Parameter Store names, including `SSH_KEY` for the default SSH checkout |
+| `codebuild_env_vars_hash` | JSON map of plaintext project environment variables |
+
+## VPC placement
+
+Set `vpc_id`, `subnet_ids` and `security_group_id` together. The stack sorts
+the subnet IDs and passes the security group as a one-element list. The
+execgroup omits VPC configuration if any of the three inputs is missing.
 
 ## Dependencies
 
-### Substacks
-- [config0-hub:::config0_core::tf_executor](http://config0.http.redirects.s3-website-us-east-1.amazonaws.com/assets/stacks/config0-hub/tf_executor/default)
-
-### Execgroups
-- [config0-hub:::aws::codebuild](http://config0.http.redirects.s3-website-us-east-1.amazonaws.com/assets/exec/groups/config0-hub/aws/codebuild/default)
-
-### Scripts
-- [config0-hub:::terraform::resource_wrapper](http://config0.http.redirects.s3-website-us-east-1.amazonaws.com/assets/scripts/config0-hub/terraform/resource_wrapper/default)
+- Substack: `config0-hub:::config0_core::tf_executor`
+- Execgroup: `config0-hub:::aws::codebuild`
+- Execgroup script: `config0-hub:::terraform::resource_wrapper`
 
 ## License
 <pre>

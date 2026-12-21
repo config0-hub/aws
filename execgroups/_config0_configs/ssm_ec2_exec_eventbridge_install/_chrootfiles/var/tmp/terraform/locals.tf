@@ -1,11 +1,8 @@
 locals {
   account_id = data.aws_caller_identity.current.account_id
 
-  # account_id is dropped from name_prefix: IAM/Lambda/EventBridge/SFN/KMS
-  # names are already unique per account by AWS API, so it was decorative,
-  # and the "-ssm-invocation-terminal" EventBridge rule name (64-char AWS
-  # limit) needs the budget for install_name instead. S3 bucket names still
-  # need account_id below since those must be globally unique.
+  # Leave room for install_name in the 64-character EventBridge rule name.
+  # Only the S3 bucket needs an account ID to distinguish it across accounts.
   name_prefix = "ssm_ec2_exec_eventbridge-${var.install_name}"
 
   bucket_name = "ssm-ec2-exec-eventbridge-logs-${local.account_id}-${var.install_name}"

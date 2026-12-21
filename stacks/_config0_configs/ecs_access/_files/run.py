@@ -1,14 +1,9 @@
-"""ECS access grant: one IAM role for one grantee to exec into one ECS service.
+"""Grant ECS Exec access to tasks in the target service's cluster.
 
-One grant is one internal project, c0-access-<grant id>, and this stack runs
-once for it. The ecs-access execgroup creates the role
-config0-access-<grant id>, trusted by config0-executor-remote for the grantee
-only until end_time, with one inline policy for ECS Exec in the service's
-cluster. The tf_executor write-back records the access_grant row after a
-successful apply, so the row's existence proves the role exists. Names and row
-fields follow the CON-11 contract (ops work-log
-2026-09-24/con-11-access-requests/contract.md, section 2b). The project destroy
-removes the role; nothing here deletes one.
+The access_grant record identifies one service. The ecs-access policy scopes
+DescribeServices to that service but allows ExecuteCommand on every task in
+the cluster. The role trusts config0-executor-remote for the grantee until
+end_time. Destroying the internal project removes the role. See CON-11, section 2b.
 """
 
 from datetime import datetime
@@ -44,7 +39,6 @@ def _check_grant(stack):
 
 
 def run(stackargs):
-
     stack = newStack(stackargs)
 
     stack.parse.add_required(key="grant_id",
@@ -55,8 +49,6 @@ def run(stackargs):
                              tags="tfvar",
                              types="str")
 
-    # level -> statements; the ecs-access execgroup's access_policy module
-    # carries the statements per level.
     stack.parse.add_required(key="level",
                              tags="tfvar",
                              types="str",
@@ -121,7 +113,6 @@ def run(stackargs):
         "stack_fqn": stack.stackargs["stack"],
     })
 
-    stack.tf_executor.insert(display=True,
-                             **tf.get())
+    stack.tf_executor.insert(display=True, **tf.get())
 
     return stack.get_results()

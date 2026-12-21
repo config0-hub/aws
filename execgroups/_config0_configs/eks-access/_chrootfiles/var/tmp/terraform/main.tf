@@ -33,8 +33,8 @@ locals {
 module "access_roles" {
   source = "./access_roles"
 
-  grant_id        = var.grant_id
   aws_account_id  = var.aws_account_id
+  grant_id        = var.grant_id
   source_identity = var.grantee_owner_id
   end_time        = var.end_time
 }
@@ -65,7 +65,7 @@ data "aws_eks_cluster" "target" {
 }
 
 locals {
-  # null when the cluster is not in this account and region.
+  # A missing cluster yields null so the role can still be removed.
   cluster_mode = one(data.aws_eks_cluster.target[*].access_config[0].authentication_mode)
 }
 
@@ -80,6 +80,7 @@ resource "aws_iam_role" "access" {
       condition     = length(data.aws_eks_cluster.target) == 1
       error_message = "EKS cluster ${var.eks_cluster} was not found in account ${var.aws_account_id} region ${var.aws_default_region}."
     }
+
     precondition {
       condition     = local.cluster_mode == null ? true : contains(["API", "API_AND_CONFIG_MAP"], local.cluster_mode)
       error_message = "EKS cluster ${var.eks_cluster} has authentication mode ${local.cluster_mode}. The cluster's authentication mode must be API or API_AND_CONFIG_MAP before an access grant; Config0 does not change it."

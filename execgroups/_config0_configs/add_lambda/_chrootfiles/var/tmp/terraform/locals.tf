@@ -1,5 +1,5 @@
 locals {
-  # Convert user-provided tags map to sorted list for consistent ordering to prevent false drift detection
+  # Sort caller tags by key before merging the product tag.
   sorted_cloud_tags = [
     for k in sort(keys(var.cloud_tags)) : {
       key   = k
@@ -7,13 +7,11 @@ locals {
     }
   ]
 
-  # Create a sorted and consistent map of all tags
+  # The product argument wins if cloud_tags also contains Product.
   all_tags = merge(
-    # Convert sorted list back to map
     { for item in local.sorted_cloud_tags : item.key => item.value },
     {
       Product = var.product
     }
   )
 }
-

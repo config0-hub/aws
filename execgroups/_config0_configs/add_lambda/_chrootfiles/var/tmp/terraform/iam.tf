@@ -3,12 +3,10 @@ resource "aws_iam_role" "lambda" {
   assume_role_policy = var.assume_policy
 }
 
-
-# Decode and render the policy template with variable substitution
+# Decode the supplied policy template and substitute the deployment region and account ID.
 locals {
   policy_decoded = base64decode(var.policy_template_hash)
 
-  # Apply variable substitutions
   policy_rendered = replace(
     replace(
       local.policy_decoded,
@@ -29,7 +27,3 @@ resource "aws_iam_role_policy_attachment" "default" {
   role       = aws_iam_role.lambda.name
   policy_arn = aws_iam_policy.lambda.arn
 }
-
-
-
-

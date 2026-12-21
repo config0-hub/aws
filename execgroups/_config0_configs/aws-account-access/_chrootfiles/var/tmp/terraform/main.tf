@@ -30,13 +30,13 @@ locals {
 module "access_roles" {
   source = "./access_roles"
 
-  grant_id        = var.grant_id
   aws_account_id  = var.aws_account_id
+  grant_id        = var.grant_id
   source_identity = var.grantee_owner_id
   end_time        = var.end_time
 }
 
-# The same deny at every level: no count, no for_each.
+# Attach the same deny for Parameter Store reads under /config0 at every access level.
 module "access_policy" {
   source = "./access_policy"
 

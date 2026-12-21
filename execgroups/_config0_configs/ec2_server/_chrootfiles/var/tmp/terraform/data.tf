@@ -3,10 +3,10 @@ data "aws_caller_identity" "current" {}
 
 data "aws_region" "current" {}
 
-# AWS AMI data source
-# Retrieves the most recent AMI based on filters, only when no AMI id is given
+# An explicit AMI ID bypasses the image search.
 data "aws_ami" "default" {
-  count       = var.ami == null ? 1 : 0
+  count = var.ami == null ? 1 : 0
+
   most_recent = true
   owners      = [var.ami_owner]
 
@@ -20,4 +20,3 @@ data "aws_ami" "default" {
     values = ["hvm"]
   }
 }
-

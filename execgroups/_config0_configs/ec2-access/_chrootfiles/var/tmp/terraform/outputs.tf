@@ -1,4 +1,4 @@
 output "role_arn" {
-  description = "The grant's access role ARN"
+  description = "ARN of the IAM role for this access grant."
   value       = aws_iam_role.access.arn
 }

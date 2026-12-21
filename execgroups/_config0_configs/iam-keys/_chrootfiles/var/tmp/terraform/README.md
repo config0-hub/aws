@@ -1,58 +1,47 @@
-# AWS IAM User Module
+# IAM user and access key
 
-This module creates an IAM user with an access key and attaches a policy to it. It's designed for creating system users with specific permissions in AWS.
+The `iam-keys` execgroup creates an IAM user under `/system/`, creates an
+access key and attaches a managed policy to the user. The module requires
+OpenTofu or Terraform `>= 1.1.0` and `hashicorp/aws ~> 5.0`.
 
-## Usage
+## Example
 
 ```hcl
 module "iam_user" {
-  source = "path/to/module"
+  source = "./path/to/module"
 
-  # Optional: customize the user and policy
-  iam_name    = "custom-user-name"
-  policy_name = "custom-policy-name"
-  policy      = "base64_encoded_policy_document"
-  cloud_tags  = {
-    Environment = "production"
-    Project     = "infrastructure"
-  }
+  iam_name    = "artifact-reader"
+  policy_name = "read-artifacts"
+  policy = base64encode(jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["s3:GetObject"]
+      Resource = "arn:aws:s3:::example-bucket/artifacts/*"
+    }]
+  }))
 }
 ```
 
-## Requirements
+## Inputs
 
-| Name | Version |
-|------|---------|
-| opentofu | >= 1.8.0 |
-| aws | >= 4.0.0 |
+| Name | Type | Default | Purpose |
+|------|------|---------|---------|
+| `policy` | `string` | See below | Base64-encoded JSON policy |
+| `policy_name` | `string` | `eval-config0-user` | IAM policy name |
+| `iam_name` | `string` | `test-config0-user` | IAM username |
+| `aws_default_region` | `string` | `us-east-1` | AWS provider region |
+| `cloud_tags` | `map(string)` | `{}` | Default tags for AWS resources that support tagging |
 
-## Resources Created
-
-- AWS IAM User
-- AWS IAM Access Key
-- AWS IAM Policy
-- AWS IAM User Policy Attachment
-
-## Input Variables
-
-| Name | Description | Type | Default | Required |
-|------|-------------|------|---------|:--------:|
-| policy | Base64 encoded IAM policy document | `string` | `"eyJWZXJzaW9uIjogIjIwMTItMTAtMTciLCAiU3RhdGVtZW50IjogW3siQWN0aW9uIjogWyJzMzoqIiwgImVjcjoqIiwgImVjMjoqIiwgInNzbToqIiwgImVrczoqIiwgInJkczoqIiwgImR5bmFtb2RiOioiXSwgIlJlc291cmNlIjogIioiLCAiRWZmZWN0IjogIkFsbG93In1dfQ=="` | No |
-| policy_name | Name of the IAM policy to create | `string` | `"eval-config0-user"` | No |
-| iam_name | Name of the IAM user to create | `string` | `"test-config0-user"` | No |
-| aws_default_region | AWS region for resources | `string` | `"us-east-1"` | No |
-| cloud_tags | Additional tags as a map | `map(string)` | `{}` | No |
+The module default allows all S3, ECR, EC2, SSM, EKS, RDS and DynamoDB actions
+on all resources. The `aws_iam` stack supplies its own policy instead. Its
+default includes Lambda rather than DynamoDB. To restrict access, supply a
+policy with the actions and resources the user needs.
 
 ## Outputs
 
-The module has commented output values that can be uncommented if needed:
-
-- `AWS_ACCESS_KEY_ID`: The access key ID for the created IAM user
-- `AWS_SECRET_ACCESS_KEY`: The secret access key for the created IAM user
-
-## Note
-
-The default policy provides full access to S3, ECR, EC2, SSM, EKS, RDS, and DynamoDB services. Consider limiting these permissions based on the principle of least privilege for production environments.
+The module declares no Terraform outputs. The `aws_iam` stack maps the access
+key ID and secret from Terraform state into the credentials record.
 
 ## License
 

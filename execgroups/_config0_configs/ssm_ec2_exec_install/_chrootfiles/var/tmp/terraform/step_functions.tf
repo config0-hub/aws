@@ -1,17 +1,6 @@
-# ---------------------------------------------------------------------------
-# ssm_ec2_exec — Standard state machine, task-token variant.
-#
-# ApplyDefaults -> Merge -> SendCommand.waitForTaskToken (AWS-RunShellScript,
-# TimeoutSeconds from input) -> Choice on callback exit_code -> Succeeded |
-# real Failed state.
-#
-# The task token travels to the instance via the SendCommand Parameters
-# bootstrap (first command line: `export TASK_TOKEN="<token>"`); the remote
-# wrapper (Phase 2) sources that and calls
-# `aws stepfunctions send-task-success --task-token "$TASK_TOKEN"
-#  --task-output '{"exit_code": N}'` after it finishes. Phase 1 verification
-# hand-rolls that callback directly in the SSM command script.
-# ---------------------------------------------------------------------------
+# SendCommand passes the task token to the instance as TASK_TOKEN.
+# The state machine waits for the wrapper's callback and checks exit_code
+# to decide whether the command succeeded.
 
 resource "aws_sfn_state_machine" "ssm_ec2_exec" {
   name     = local.name_prefix

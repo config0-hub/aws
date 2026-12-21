@@ -17,17 +17,17 @@
 #   (DescribeCluster: cluster*, arn:aws:eks:<region>:<account>:cluster/<name>)
 
 variable "eks_cluster" {
-  description = "The target EKS cluster name"
+  description = "The target EKS cluster name."
   type        = string
 }
 
 variable "aws_account_id" {
-  description = "Account the cluster lives in"
+  description = "Account the cluster lives in."
   type        = string
 }
 
 variable "aws_default_region" {
-  description = "Region the cluster lives in"
+  description = "Region the cluster lives in."
   type        = string
 }
 
@@ -46,6 +46,6 @@ locals {
 }
 
 output "policy" {
-  description = "The inline permissions policy JSON for the grant"
+  description = "Inline IAM policy JSON for the access grant."
   value       = local.policy
 }

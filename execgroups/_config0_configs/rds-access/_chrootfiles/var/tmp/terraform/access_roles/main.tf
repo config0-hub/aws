@@ -5,17 +5,17 @@
 # the CON-11 contract (ops work-log 2026-09-24/con-11-access-requests/contract.md).
 
 variable "grant_id" {
-  description = "The grant id, 32 lowercase hex; names the role"
+  description = "Grant ID used in the IAM role name, in 32 lowercase hexadecimal digits."
   type        = string
 }
 
 variable "aws_account_id" {
-  description = "Account the target and the role live in"
+  description = "AWS account ID for the target and its config0-executor-remote role."
   type        = string
 }
 
 variable "source_identity" {
-  description = "The grantee's owner id; the only sts:SourceIdentity the role trusts"
+  description = "Config0 owner ID required by the trust policy for sts:SourceIdentity."
   type        = string
 
   validation {
@@ -25,7 +25,7 @@ variable "source_identity" {
 }
 
 variable "end_time" {
-  description = "UTC ISO 8601 end of the grant; the role trusts no session after it"
+  description = "UTC timestamp in RFC 3339 format. The role stops accepting new sessions at this time."
   type        = string
 
   validation {
@@ -52,11 +52,11 @@ locals {
 }
 
 output "role_name" {
-  description = "The grant's role name"
+  description = "IAM role name derived from the grant ID."
   value       = local.role_name
 }
 
 output "trust_policy" {
-  description = "Trust policy JSON: one statement for the grantee until the end time"
+  description = "IAM trust policy JSON restricting role assumption to the grantee before the grant expires."
   value       = local.trust_policy
 }

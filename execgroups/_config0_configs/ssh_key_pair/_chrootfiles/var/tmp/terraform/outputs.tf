@@ -14,6 +14,6 @@ output "public_key" {
 }
 
 output "private_key_ssm_path" {
-  description = "Name of the SSM parameter where AWS keeps the private half. A name, not the key."
+  description = "Path of the SSM parameter that holds the private key, not the key itself."
   value       = "/ec2/keypair/${awscc_ec2_key_pair.this.key_pair_id}"
 }

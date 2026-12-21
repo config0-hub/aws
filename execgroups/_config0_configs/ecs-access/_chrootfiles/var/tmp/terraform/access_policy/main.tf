@@ -22,27 +22,27 @@
 # service turns ECS managed tags on.
 
 variable "level" {
-  description = "The grant's ECS access level: exec"
+  description = "The grant's ECS access level: exec."
   type        = string
 }
 
 variable "ecs_cluster" {
-  description = "The target ECS cluster name"
+  description = "The target ECS cluster name."
   type        = string
 }
 
 variable "ecs_service" {
-  description = "The target ECS service name"
+  description = "The target ECS service name."
   type        = string
 }
 
 variable "aws_account_id" {
-  description = "Account the cluster lives in"
+  description = "Account the cluster lives in."
   type        = string
 }
 
 variable "aws_default_region" {
-  description = "Region the cluster lives in"
+  description = "Region the cluster lives in."
   type        = string
 }
 
@@ -101,6 +101,6 @@ locals {
 }
 
 output "policy" {
-  description = "The inline permissions policy JSON for the grant's level"
+  description = "Inline IAM policy JSON for the access grant."
   value       = local.policy
 }

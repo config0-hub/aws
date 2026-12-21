@@ -1,39 +1,35 @@
-# AWS Key Pair Module
+# Import an SSH public key into EC2
 
-This OpenTofu module creates an AWS key pair that can be used for EC2 instances.
+The `ssh_key_upload` execgroup decodes a base64-encoded public key and
+registers it as `aws_key_pair.default`. Supply the public key only. The
+module neither generates nor uploads a private key.
 
-## Usage
+## Example
 
 ```hcl
 module "aws_key_pair" {
-  source = "path/to/module"
+  source = "./path/to/module"
 
   aws_default_region = "eu-west-1"
   key_name           = "my-key-pair"
-  public_key         = "BASE64_ENCODED_PUBLIC_KEY"
+  public_key         = filebase64("${path.module}/my-key.pub")
 }
 ```
 
 ## Requirements
 
-| Name | Version |
-|------|---------|
-| opentofu | >= 1.8.8 |
-| aws | >= 5.0.0 |
-
-## Resources
-
-| Name | Type |
-|------|------|
-| [aws_key_pair.default](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/key_pair) | resource |
+OpenTofu or Terraform `>= 1.1.0` and `hashicorp/aws ~> 5.0`.
 
 ## Inputs
 
-| Name | Description | Type | Required |
-|------|-------------|------|----------|
-| aws_default_region | The AWS region to deploy resources (e.g., eu-west-1) | string | yes |
-| key_name | Name for the AWS key pair to be created | string | yes |
-| public_key | Base64 encoded public key material to import | string | yes |
+| Name | Type | Default | Purpose |
+|------|------|---------|---------|
+| `aws_default_region` | `string` | Required | EC2 region |
+| `key_name` | `string` | Required | Key pair name in EC2 |
+| `public_key` | `string` | Required | Base64-encoded public key. Terraform treats this input as sensitive. |
+| `cloud_tags` | `map(string)` | `{}` | Default tags for AWS resources that support tagging |
+
+The module declares no Terraform outputs.
 
 ## License
 

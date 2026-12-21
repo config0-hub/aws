@@ -23,10 +23,9 @@ ADMIN_KEYS = ("TAILSCALE_OAUTH_CLIENT_ID", "TAILSCALE_OAUTH_CLIENT_SECRET")
 
 
 def _admin_client(stack):
-    """The admin OAuth client from stack.inputvars, values decoded.
+    """Decode the admin OAuth client from the input variable set.
 
-    Input variable values are entered base64. A missing key fails loud
-    naming the key and the set, never a value.
+    Report a missing key by name and set without exposing its value.
     """
     import base64
 
@@ -42,14 +41,12 @@ def _admin_client(stack):
 
 
 def run(stackargs):
-    """Capture an agent server's Tailscale device (provisional), delete it on destroy.
+    """Record the device that joined the tailnet when the agent server booted.
 
-    agent_server inserts this stack after its server order when Tailscale is
-    on. One Terraform order reads the device the server joined with at boot;
-    its row is newer than the server row, so a delete a server destroys it
-    first, deleting the device through the API with the admin client.
+    The device record is newer than the server record. Destroy processes
+    newer records first, so the admin client removes the device before EC2
+    terminates the server.
     """
-
     stack = newStack(stackargs)
 
     stack.parse.add_required(key="hostname",

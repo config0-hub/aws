@@ -1,42 +1,31 @@
-# EC2 SSH Key Management
+# Generate an EC2 SSH key pair
 
-## Description
+`new_ec2_ssh_key` asks EC2 to generate and register a key pair. EC2 stores the
+private key in Parameter Store at `/ec2/keypair/<key_pair_id>`. The
+`ssh_key_pair` record contains `key_name`, `key_pair_id`, `public_key` and
+`private_key_ssm_path`. The path names the parameter, not the private key.
 
-This stack creates an EC2 SSH key pair directly through the `aws::ssh_key_pair` Terraform execgroup. AWS keeps the private half in SSM Parameter Store at `/ec2/keypair/<key_pair_id>`. The `ssh_key_pair` resource row records `key_name`, `key_pair_id`, `public_key` and `private_key_ssm_path`, the parameter's name. No Config0 state, order or resource row holds the private half. Removing the resource deletes the key pair and its SSM parameter.
+Do not upload the public key again. EC2 has already registered it. Destroying
+the key pair also removes its SSM parameter.
 
-The public half is already registered in EC2. There is no separate upload or worker-owned key-generation step.
+## Arguments
 
-## Variables
+Supply `key_name` or `name`. If both are set, `key_name` wins.
 
-### Required
+| Name | Purpose | Default |
+|------|---------|---------|
+| `key_name` | Name of the EC2 key pair | Value of `name` |
+| `name` | Alternative to `key_name` | Unset |
+| `aws_default_region` | Region for the key pair and SSM parameter | `us-east-1` |
 
-None explicitly required, but either `key_name` or `name` must be set.
-
-### Optional
-
-| Name | Description | Default |
-|------|-------------|---------|
-| name | Configuration for name | &nbsp; |
-| key_name | SSH key identifier for resource access | &nbsp; |
-| schedule_id | config0 builtin - id of schedule associated with a stack/workflow | &nbsp; |
-| run_id | config0 builtin - id of a run for the instance of a stack/workflow | &nbsp; |
-| job_instance_id | config0 builtin - id of a job instance of a job in a schedule | &nbsp; |
-| job_id | config0 builtin - id of job in a schedule | &nbsp; |
-| aws_default_region | Default AWS region | us-east-1 |
+The stack also declares `schedule_id`, `run_id`, `job_instance_id` and
+`job_id` for the corresponding Config0 identifiers.
 
 ## Dependencies
 
-### Substacks
-
-- `config0-hub:::config0_core::tf_executor`
-
-### Execgroups
-
-- `config0-hub:::aws::ssh_key_pair`
-
-### Scripts
-
-None
+- Substack: `config0-hub:::config0_core::tf_executor`
+- Execgroup: `config0-hub:::aws::ssh_key_pair`
+- Execgroup script: `config0-hub:::terraform::resource_wrapper`
 
 ## License
 <pre>

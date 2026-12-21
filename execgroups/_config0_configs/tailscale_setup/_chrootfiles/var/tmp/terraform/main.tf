@@ -1,6 +1,5 @@
-# The Tailscale add-on's install check. It reads the user's tailnet policy and
-# device list and writes nothing in the tailnet: no tailscale_* resource lives
-# here. The user owns the policy; the add-on card shows the entries below.
+# Check the entries shown on the Tailscale add-on card without changing
+# the user's tailnet policy or devices.
 
 data "tailscale_acl" "policy" {}
 
@@ -37,7 +36,7 @@ locals {
   ]
 }
 
-# Lives in state only. Its preconditions fail the plan, naming the missing entry.
+# Keep the checked inputs in state. Each precondition names the missing entry.
 resource "terraform_data" "policy_check" {
   input = {
     tailscale_tag = var.tailscale_tag
@@ -49,14 +48,17 @@ resource "terraform_data" "policy_check" {
       condition     = length(local.tag_owners) > 0
       error_message = "The tailnet policy has no tagOwners[\"${var.tailscale_tag}\"] entry. Add \"tagOwners\": {\"${var.tailscale_tag}\": [\"autogroup:admin\"]}."
     }
+
     precondition {
       condition     = length(local.member_to_tag) > 0
       error_message = "The tailnet policy has no member-to-tag grant. Add {\"src\": [\"autogroup:member\"], \"dst\": [\"${var.tailscale_tag}\"], \"ip\": [\"*\"]} to \"grants\"."
     }
+
     precondition {
       condition     = length(local.tag_to_tag) > 0
       error_message = "The tailnet policy has no tag-to-tag grant. Add {\"src\": [\"${var.tailscale_tag}\"], \"dst\": [\"${var.tailscale_tag}\"], \"ip\": [\"*\"]} to \"grants\"."
     }
+
     precondition {
       condition     = length(local.ssh_accept) > 0
       error_message = "The tailnet policy has no ssh accept rule for ${var.ssh_login}. Add {\"action\": \"accept\", \"src\": [\"autogroup:member\"], \"dst\": [\"${var.tailscale_tag}\"], \"users\": [\"${var.ssh_login}\"]} to \"ssh\"."

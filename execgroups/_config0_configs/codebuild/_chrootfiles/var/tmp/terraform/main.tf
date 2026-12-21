@@ -22,8 +22,8 @@ locals {
     "$${aws_account_id}", data.aws_caller_identity.current.account_id
   )
 
-  # VPC placement is all three inputs or none. A for expression, because a
-  # conditional between this object and {} is a type error in both binaries.
+  # Omit VPC placement unless all three inputs are set. A conditional
+  # between this object and {} fails type checking in Terraform and OpenTofu.
   vpc_config = {
     for key, value in {
       vpc_id             = var.vpc_id
@@ -33,10 +33,8 @@ locals {
     if var.vpc_id != null && var.subnet_ids != null && var.security_group_ids != null
   }
 
-  # The service role's policy, the same statements this execgroup attached by
-  # hand before the module. The module's own default statements are off
-  # (default_permissions_enabled = false), so only these apply, plus the
-  # module's policy for the cache bucket it makes.
+  # This policy replaces the module's default permissions. The module
+  # grants access to its cache bucket separately.
   service_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [

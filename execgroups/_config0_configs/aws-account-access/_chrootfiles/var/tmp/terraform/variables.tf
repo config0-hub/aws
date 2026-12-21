@@ -1,35 +1,35 @@
 variable "aws_default_region" {
-  description = "Region the grant's stack runs in"
+  description = "Region the grant's stack runs in."
   type        = string
 }
 
 variable "aws_account_id" {
-  description = "The target account; builds the trust principal"
+  description = "Target AWS account ID used to build the trusted role ARN."
   type        = string
 }
 
 variable "grant_id" {
-  description = "The grant id, 32 lowercase hex; names the role"
+  description = "Grant ID used in the IAM role name, in 32 lowercase hexadecimal digits."
   type        = string
 }
 
 variable "grantee_owner_id" {
-  description = "The grantee's owner id; the trust policy's sts:SourceIdentity"
+  description = "Config0 owner ID the grantee must supply as sts:SourceIdentity."
   type        = string
 }
 
 variable "level" {
-  description = "The grant's account access level: read_only, view_only, power_user, admin, security_audit or billing"
+  description = "The grant's account access level: read_only, view_only, power_user, admin, security_audit or billing."
   type        = string
 }
 
 variable "end_time" {
-  description = "UTC ISO 8601 end of the grant"
+  description = "UTC timestamp in RFC 3339 format. The role stops accepting new sessions at this time."
   type        = string
 }
 
 variable "cloud_tags" {
-  description = "Additional tags to apply to all resources as a map"
+  description = "Additional tags for resources that support tagging."
   type        = map(string)
   default     = {}
 }

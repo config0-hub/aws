@@ -1,39 +1,39 @@
-# AWS Lambda Function Stack
+# Lambda function from an S3 deployment package
 
-## Description
-This stack creates and configures an AWS Lambda function with customizable settings for runtime, memory, timeout, and environment variables. It manages the deployment of Lambda code packages stored in S3 buckets.
+`aws_lambda` deploys a zip file already in S3. Upload `<lambda_name>.zip` to
+`s3_bucket` or supply `s3_key` for another location in the bucket. The stack
+also creates the execution role and its policy.
 
-## Variables
+## Required arguments
 
-### Required Variables
-| Name | Description | Default |
-|------|-------------|---------|
-| s3_bucket | S3 bucket name | &nbsp; |
-| lambda_name | Lambda function name | &nbsp; |
+| Name | Purpose |
+|------|---------|
+| `s3_bucket` | Bucket containing the deployment package |
+| `lambda_name` | Lambda function name |
 
-### Optional Variables
-| Name | Description | Default |
-|------|-------------|---------|
-| handler | Lambda function handler | app.handler |
-| runtime | Configuration for runtime | python3.15 |
-| memory_size | Configuration for memory size | 256 |
-| lambda_timeout | Lambda function timeout (seconds) | 900 |
-| lambda_layers | Lambda function layers | &nbsp; |
-| s3_key | Lambda function code S3 key | &nbsp; |
-| policy_template_hash | IAM policy templates in base64 | &nbsp; |
-| lambda_env_vars_hash | Lambda environment variables in base64 | &nbsp; |
-| aws_default_region | Default AWS region | eu-west-1 |
+## Optional arguments
+
+| Name | Purpose | Default |
+|------|---------|---------|
+| `s3_key` | Object key of the deployment zip | `<lambda_name>.zip` |
+| `handler` | Function entry point | `app.handler` |
+| `runtime` | Lambda runtime | `python3.15` |
+| `memory_size` | Memory in MB | `256` |
+| `lambda_timeout` | Invocation timeout in seconds | `900` |
+| `lambda_layers` | Comma-separated layer ARNs | No layers |
+| `manage_log_group` | Create a separate log group for this function | `false` in the execgroup |
+| `policy_template_hash` | Base64-encoded IAM policy template | CloudWatch Logs permissions |
+| `lambda_env_vars_hash` | Base64-encoded JSON map of environment variables | Empty map |
+| `aws_default_region` | AWS region | `eu-west-1` |
+
+The deployment order has a separate 600-second timeout. Changing
+`lambda_timeout` changes only how long the function can run per invocation.
 
 ## Dependencies
 
-### Substacks
-- [config0-hub:::config0_core::tf_executor](http://config0.http.redirects.s3-website-us-east-1.amazonaws.com/assets/stacks/config0-hub/tf_executor/default)
-
-### Execgroups
-- [config0-hub:::aws::add_lambda](http://config0.http.redirects.s3-website-us-east-1.amazonaws.com/assets/exec/groups/config0-hub/aws/add_lambda/default)
-
-### Scripts
-- [config0-hub:::terraform::resource_wrapper](http://config0.http.redirects.s3-website-us-east-1.amazonaws.com/assets/scripts/config0-hub/terraform/resource_wrapper/default)
+- Substack: `config0-hub:::config0_core::tf_executor`
+- Execgroup: `config0-hub:::aws::add_lambda`
+- Execgroup script: `config0-hub:::terraform::resource_wrapper`
 
 ## License
 <pre>

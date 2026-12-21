@@ -17,10 +17,9 @@ from config0_publisher.terraform import TFConstructor
 
 
 def run(stackargs):
-    # instantiate authoring stack
+    """Declare a Lambda function from a deployment package already in S3."""
     stack = newStack(stackargs)
 
-    # Add default variables
     stack.parse.add_required(key="s3_bucket",
                              tags="tfvar,db",
                              types="str")
@@ -74,14 +73,11 @@ def run(stackargs):
                              tags="tfvar,resource,db,tf_exec_env",
                              types="str")
 
-    # Add execgroup
     stack.add_execgroup("config0-hub:::aws::add_lambda",
                         "tf_execgroup")
 
-    # Add substack
     stack.add_substack('config0-hub:::config0_core::tf_executor')
 
-    # Initialize Variables in stack
     stack.init_variables()
     stack.init_execgroups()
     stack.init_substacks()
@@ -97,7 +93,7 @@ def run(stackargs):
     else:
         lambda_env_vars = {}
 
-    # It should not take longer than 10 minutes to establish the lambda function
+    # This limits the deployment order, not the Lambda invocation.
     stack.set_variable("timeout", 600)
 
     stack.set_variable("lambda_env_vars",
@@ -118,16 +114,16 @@ def run(stackargs):
 
     tf.include(maps={"id": "arn"})
 
-    tf.output(keys=["s3_key",
-                   "s3_bucket",
-                   "memory_size",
-                   "runtime",
-                   "handler",
-                   "layers",
-                   "arn"])
+    tf.output(keys=[
+        "s3_key",
+        "s3_bucket",
+        "memory_size",
+        "runtime",
+        "handler",
+        "layers",
+        "arn"
+    ])
 
-    # finalize the tf_executor
-    stack.tf_executor.insert(display=True,
-                            **tf.get())
+    stack.tf_executor.insert(display=True, **tf.get())
 
     return stack.get_results()

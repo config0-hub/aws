@@ -19,8 +19,7 @@ from config0_publisher.terraform import TFConstructor
 
 
 def _find_key_row(stack, resource_type):
-    # No match is the expected miss that falls through to the next source.
-    # No ssh key row is written by add_secret, so there is nothing to decrypt.
+    """Return the only matching key record, or None to try the next source."""
     rows = stack.get_resource(resource_type=resource_type,
                               name=stack.key_name)
 
@@ -36,7 +35,7 @@ def _find_key_row(stack, resource_type):
 
 
 def _get_ssh_public_key(stack):
-
+    """Prefer a key pair over a public key record and return base64 text."""
     results = _find_key_row(stack, "ssh_key_pair")
 
     if not results:
@@ -62,11 +61,9 @@ def _get_ssh_public_key(stack):
 
 
 def run(stackargs):
-
-    # instantiate authoring stack
+    """Import a public key from arguments, input variables or a resource record."""
     stack = newStack(stackargs)
 
-    # Add default variables
     stack.parse.add_optional(key="key_name",
                              tags="tfvar,db",
                              types="str")
@@ -84,14 +81,11 @@ def run(stackargs):
                              tags="tfvar,resource,db,tf_exec_env",
                              types="str")
 
-    # Add execgroup
     stack.add_execgroup("config0-hub:::aws::ssh_key_upload",
                         "tf_execgroup")
 
-    # Add substack
     stack.add_substack('config0-hub:::config0_core::tf_executor')
 
-    # Initialize Variables in stack
     stack.init_variables()
     stack.init_execgroups()
     stack.init_substacks()
@@ -124,16 +118,14 @@ def run(stackargs):
         msg = "public_key is missing"
         raise Exception(msg)
 
-    # use the terraform constructor
     tf = TFConstructor(stack=stack,
                        provider="aws",
                        execgroup_name=stack.tf_execgroup.name,
                        resource_name=stack.key_name,
                        resource_type="ssh_public_key")
 
-    # finalize the tf_executor
+    tf.include(values={"public_key_hash": stack.public_key})
+
     stack.tf_executor.insert(display=True, **tf.get())
 
     return stack.get_results()
-
-

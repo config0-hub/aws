@@ -199,7 +199,7 @@ subprocess.run(['tar', 'xf', '-'], check=True)
     print(json.dumps(report))
 
 
-def command() -> str:
+def _command() -> str:
     repository = env['AI_REPOSITORY']
     if not re.fullmatch(r'https://github\.com/[\w.-]+/[\w.-]+', repository):
         raise ValueError('Use a GitHub HTTPS repository URL')
@@ -218,7 +218,7 @@ def command() -> str:
     return '/opt/config0-agent-runner/venv/bin/python -I -c ' + shlex.quote(code)
 
 
-def result(expected: str, command_id: str | None, report: dict) -> dict:
+def _result(expected: str, command_id: str | None, report: dict) -> dict:
     head = report.get('head')
     errors = report.get('errors')
     if not expected or head != expected or errors is None:
@@ -230,19 +230,19 @@ def result(expected: str, command_id: str | None, report: dict) -> dict:
             'first_error': errors[0] if errors else None}
 
 
-def run_check() -> dict:
+def _run_check() -> dict:
     import boto3
 
     head = env.get('AI_HEAD')
     if 'AI_HEAD' in env and not head:
-        return result(head, None, {})
+        return _result(head, None, {})
     ssm = boto3.client('ssm', region_name=env['AWS_DEFAULT_REGION'],
                        aws_access_key_id=env['CONFIG0_TARGET_AWS_ACCESS_KEY_ID'],
                        aws_secret_access_key=env['CONFIG0_TARGET_AWS_SECRET_ACCESS_KEY'],
                        aws_session_token=env['CONFIG0_TARGET_AWS_SESSION_TOKEN'])
     instance = env['AI_INSTANCE']
     sent = ssm.send_command(InstanceIds=[instance], DocumentName='AWS-RunShellScript', TimeoutSeconds=60,
-                            Parameters={'commands': [command()], 'executionTimeout': ['420']})
+                            Parameters={'commands': [_command()], 'executionTimeout': ['420']})
     command_id = sent['Command']['CommandId']
     deadline = time.monotonic() + 480
     while time.monotonic() < deadline:
@@ -252,11 +252,11 @@ def run_check() -> dict:
             report = json.loads(output)
             if 'AI_HEAD' not in env:
                 return report
-            return result(head, command_id, report)
+            return _result(head, command_id, report)
         if rows and rows[0]['Status'] in ('Cancelled', 'Failed', 'TimedOut'):
             break
         time.sleep(3)
-    return result(head, command_id, {})
+    return _result(head, command_id, {})
 
 
 if __name__ == '__main__':
@@ -264,11 +264,11 @@ if __name__ == '__main__':
     from config0_stack_runtime.run_store import write_entry
 
     try:
-        value = run_check()
+        value = _run_check()
     except ClientError as error:
         if 'AI_HEAD' not in env:
             raise
-        value = result(env['AI_HEAD'], None, {})
+        value = _result(env['AI_HEAD'], None, {})
         value['first_error'] = error.response['Error']['Code']
     if 'AI_HEAD' not in env and not value.get('head'):
         raise ValueError(f"Server could not run {env['AI_MODE']}: {value['summary']}")

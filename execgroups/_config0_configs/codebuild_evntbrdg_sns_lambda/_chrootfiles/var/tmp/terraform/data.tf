@@ -1,8 +1,4 @@
-# AWS SNS Topic for CodeBuild Notifications
-#
-# This module creates an SNS topic that receives CodeBuild notifications
-# and forwards them to a Lambda function.
-
+# The subscribing Lambda function is in the caller's account.
 data "aws_caller_identity" "current" {}
 
 data "aws_iam_policy_document" "builds" {
@@ -16,10 +12,10 @@ data "aws_iam_policy_document" "builds" {
       "sns:Subscribe"
     ]
     resources = [aws_sns_topic.builds.arn]
+
     principals {
       type        = "Service"
       identifiers = ["events.amazonaws.com"]
     }
   }
 }
-

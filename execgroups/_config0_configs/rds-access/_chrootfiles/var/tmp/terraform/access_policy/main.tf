@@ -25,27 +25,27 @@
 # instance or cluster, so the policy carries no "*" resource.
 
 variable "level" {
-  description = "The grant's RDS access level: connect, read_only or read_write"
+  description = "The grant's RDS access level: connect, read_only or read_write."
   type        = string
 }
 
 variable "grant_id" {
-  description = "The grant id, 32 lowercase hex; the database user is derived from it"
+  description = "Grant ID whose first 16 hexadecimal digits identify the database user."
   type        = string
 }
 
 variable "db_resource_id" {
-  description = "The DbiResourceId (db-...) or the Aurora DbClusterResourceId (cluster-...)"
+  description = "The DbiResourceId (db-...) or the Aurora DbClusterResourceId (cluster-...)."
   type        = string
 }
 
 variable "aws_account_id" {
-  description = "Account the database lives in"
+  description = "Account the database lives in."
   type        = string
 }
 
 variable "aws_default_region" {
-  description = "Region the database lives in"
+  description = "Region the database lives in."
   type        = string
 }
 
@@ -76,6 +76,6 @@ locals {
 }
 
 output "policy" {
-  description = "The inline permissions policy JSON for the grant's level"
+  description = "Inline IAM policy JSON for the access grant."
   value       = local.policy
 }

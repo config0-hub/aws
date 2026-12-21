@@ -1,7 +1,6 @@
-# EC2 makes the key pair. With no public_key_material, AWS generates the pair,
-# keeps the private half in SSM Parameter Store at /ec2/keypair/<key_pair_id>
-# and deletes that parameter with the key pair. No state, output or row holds
-# the private half.
+# Omit public_key_material so EC2 generates the pair and stores the private
+# key at /ec2/keypair/<key_pair_id> in Parameter Store. EC2 deletes the
+# parameter with the pair. The private key never enters Terraform state.
 resource "awscc_ec2_key_pair" "this" {
   key_name = var.key_name
   key_type = var.key_type

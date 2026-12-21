@@ -58,8 +58,9 @@ JUDGE_OPTIONAL_KEYS = {"task_schema"}
 def _check_judges(stack):
     """The judges list: one object per judge, each area unique; and the final judge that decides."""
     if not stack.get_attr("judges"):
-        if stack.get_attr("final_judge_task"):
-            raise ValueError("final_judge_task without judges: the final judge reads the judges' verdicts")
+        if stack.get_attr("final_judge_task") and not (
+                stack.get_attr("checks") and json.loads(stack.checks) and stack.get_attr("review_key_set_name")):
+            raise ValueError("final_judge_task without judges needs checks and review_key_set_name")
         return
     judges = json.loads(stack.judges)
     if not isinstance(judges, list) or not judges:
@@ -120,7 +121,7 @@ def _check_calls(stack):
     if stack.answer_wait_seconds <= 0:
         raise ValueError(f"answer_wait_seconds must be positive, got {stack.answer_wait_seconds}")
     if (stack.get_attr("checks") and json.loads(stack.checks)
-            and not (stack.get_attr("judges") and json.loads(stack.judges))):
+            and not stack.get_attr("final_judge_task") and not (stack.get_attr("judges") and json.loads(stack.judges))):
         raise ValueError("checks require judges to read the results")
     _check_judges(stack)
 

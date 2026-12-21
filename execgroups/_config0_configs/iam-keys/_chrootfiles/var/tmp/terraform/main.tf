@@ -1,3 +1,4 @@
+# The access key belongs to the user. The attachment grants the user the decoded policy.
 resource "aws_iam_user" "default" {
   name = var.iam_name
   path = "/system/"
@@ -20,4 +21,3 @@ resource "aws_iam_policy" "default" {
 
   tags = var.cloud_tags
 }
-
