@@ -27,7 +27,7 @@ class Main(newSchedStack):
     provider only through `ssm_obj`. `notify_success` records the tailnet row and
     the addon record; `notify_failure` reports a failed install through
     `config0 gitops notify`. run_complete reports Installed after the run is
-    terminal. A removal is the add-on project's `callback_delete` destroy, which
+    terminal. A removal is the add-on run_definition's `callback_delete` destroy, which
     never walks this stack's jobs, so no job has an `on_delete` edge.
     """
 
@@ -211,7 +211,7 @@ class Main(newSchedStack):
     def schedule(self):
         sched = self.new_schedule()
         sched.job = "install"
-        sched.archive.timeout = 1800
+        sched.archive.run_timeout = 1200
         sched.archive.timewait = 120
         sched.human_description = "Check the Tailscale policy and device scope"
         sched.on_success = ["notify_success"]
@@ -220,7 +220,7 @@ class Main(newSchedStack):
 
         sched = self.new_schedule()
         sched.job = "notify_success"
-        sched.archive.timeout = 600
+        sched.archive.run_timeout = 300
         sched.archive.timewait = 30
         sched.human_description = "Tailscale add-on success notifier"
         sched.on_failure = ["notify_failure"]
@@ -228,7 +228,7 @@ class Main(newSchedStack):
 
         sched = self.new_schedule()
         sched.job = "notify_failure"
-        sched.archive.timeout = 600
+        sched.archive.run_timeout = 300
         sched.archive.timewait = 30
         sched.human_description = "Tailscale add-on failure notifier"
         self.add_schedule()

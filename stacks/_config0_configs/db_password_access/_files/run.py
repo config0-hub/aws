@@ -1,7 +1,7 @@
 """Database password access grant: one temporary database user with a
 generated password for one grantee, on an engine with no IAM authentication.
 
-One grant is one internal project, c0-access-<grant id>, and this stack runs
+One grant is one internal run_definition, c0-access-<grant id>, and this stack runs
 once for it, in two jobs. The create job generates the password, writes it
 permanently to the user's Parameter Store with a path-only secret row, and runs
 the db-password-access-user script group on an existing host in the
@@ -20,7 +20,7 @@ master_user_secret_arn is the target rds row's, the Secrets Manager secret
 where RDS keeps the master user name and password and rotates them every
 seven days, and the host script reads the login from it on every run, so
 Config0 copies none. mongodb: db_admin_user and db_admin_password each name
-a key of the grant project's resolved input variables. The stack passes those
+a key of the grant run_definition's resolved input variables. The stack passes those
 values plainly in the host order's env. Only the generated grant password
 uses secret:::<name> to read its permanent SSM parameter.
 
@@ -72,12 +72,12 @@ def _check_grant(stack):
 
 # DUP-128ad001: twin in aws/stacks/_config0_configs/db_password_access_destroy/_files/run.py
 def _admin_credential(stack, key):
-    """The value the argument ``key`` selects from the grant project's
+    """The value the argument ``key`` selects from the grant run_definition's
     resolved input variables. The error never echoes the argument: a literal
     credential passed by mistake stays out of the log."""
     value = stack.inputvars.get(stack.get_attr(key))
     if not value:
-        raise ValueError(f"{key} names no key of the grant project's input variables")
+        raise ValueError(f"{key} names no key of the grant Run Workflow's input variables")
     return value
 
 
@@ -155,7 +155,7 @@ class Main(newSchedStack):
         self.parse.add_required(key="install_name",
                                 types="str")
 
-        # mongodb: each names a key of the grant project's input variables
+        # mongodb: each names a key of the grant run_definition's input variables
         self.parse.add_optional(key="db_admin_user",
                                 types="str",
                                 default=None)
@@ -268,7 +268,7 @@ class Main(newSchedStack):
         # The row is written only on the create job's success.
         sched = self.new_schedule()
         sched.job = "create"
-        sched.archive.timeout = 1800
+        sched.archive.run_timeout = 900
         sched.archive.timewait = 120
         sched.human_description = "Create the grant's database user"
         sched.on_success = ["record"]
@@ -276,7 +276,7 @@ class Main(newSchedStack):
 
         sched = self.new_schedule()
         sched.job = "record"
-        sched.archive.timeout = 600
+        sched.archive.run_timeout = 300
         sched.archive.timewait = 30
         sched.human_description = "Record the access grant"
         self.add_schedule()

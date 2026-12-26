@@ -45,6 +45,20 @@ REVIEW_TASK_SCHEMA = {
 }
 
 
+# The work call's answer carries the agent's own summary of its turn, beside what the author's schema asks for.
+SUMMARY_FIELD = "attempt_summary"
+SUMMARY_SCHEMA = {
+    "type": "string",
+    "minLength": 1,
+    "description": "Your own summary of this attempt: what you did, what you checked and what is left. "
+                   "Cover only this attempt, not an earlier one. The next attempt reads it.",
+}
+
+# A schema with one of these at its top can refuse a field its author did not name.
+CLOSED_SCHEMA_KEYS = {"$ref", "$dynamicRef", "allOf", "anyOf", "oneOf", "not", "if", "enum", "const", "maxProperties",
+                      "patternProperties", "propertyNames", "dependentSchemas", "dependencies"}
+
+
 # The six app workflows use these checks. The ask order needs a finding to compose the next brief.
 APP_CHECKS = ("config0-hub:::aws::check_app_code", "config0-hub:::aws::check_browser")
 APP_CHECK_RULE = (
@@ -53,6 +67,21 @@ APP_CHECK_RULE = (
     "mismatch use the mismatch summary. If verification alone is missing, give one finding explaining "
     "why this is not an app defect and needs no app change."
 )
+
+
+def _with_summary(stack):
+    """The author's work schemas with the summary field added, or nothing when one of them could refuse it."""
+    schemas = {key: json.loads(stack.get_attr(key)) for key in ("task_schema", "acceptance_schema")
+               if stack.get_attr(key)}
+    # A schema can be a bare true or false. It names no field, so there is nothing to add to it.
+    schemas = {key: schema for key, schema in schemas.items() if isinstance(schema, dict)}
+    if any(CLOSED_SCHEMA_KEYS & schema.keys() for schema in schemas.values()):
+        return {}
+    for schema in schemas.values():
+        schema["properties"] = {SUMMARY_FIELD: SUMMARY_SCHEMA, **schema.get("properties", {})}
+    task_schema = schemas["task_schema"]
+    task_schema["required"] = list(dict.fromkeys([*task_schema.get("required", []), SUMMARY_FIELD]))
+    return {key: json.dumps(schema) for key, schema in schemas.items()}
 
 
 def _insert_checks(stack, attempt, checks):
@@ -102,11 +131,31 @@ def run(stackargs):
        reviewing model's key: a second model reads the work's diff against
        the brief and returns a score and findings; failed work makes this
        insert run empty;
-    3. agent_ask: closes the attempt, composes brief n+1, or parks for the
+    3. the script record-ai-attempt: adds the attempt's entry to the list;
+    4. agent_ask: closes the attempt, composes brief n+1, or parks for the
        person. threshold rides it only when a review is composed.
 
-    With no review model named the attempt is the work call and the ask
-    order, three orders of work; with one, five (design J1).
+    With no review model named the attempt is the work call, the script and
+    the ask order, four orders of work; with one, six (design J1).
+
+    A task keeps its original text and a list of what each attempt did, in
+    the run store. The original is at work_task / task_name. Attempt n's
+    entry is at iterations / task_name / n, in two parts that are written
+    once and never rewritten:
+
+    - turn: the working agent's own summary of its turn, the review's score
+      and findings or the failed check, and where the attempt's brief.json
+      and result.json are (input_ref, output_ref). It is written before the
+      ask order, so an accepted, a stopped and a last attempt have one too.
+    - person: the text a person sent after it. This body writes it at the
+      start of attempt n+1.
+
+    The work call of attempt n+1 gets the original task and every entry in
+    order. Reviewers and judges get the original task and every text a person
+    sent, never an agent's own summary. The summary is one more required
+    field of the work call's task schema, attempt_summary. A schema that
+    could refuse the field is left as the author wrote it. The agent's whole
+    answer is the summary then.
 
     Each named check runs after work and before the parallel anchor. It
     writes one result at checks / task_name / attempt / check_name.
@@ -119,10 +168,16 @@ def run(stackargs):
     2c. the final judge, agent_call with call review and final_judge_task,
         which reads the verdicts when its body runs after the wait row.
 
-    With judges or final_judge_task, the stack that creates the attempt group
-    must call stack.run_store.set(["work_task", task_name], public_task)
+    A plain review reads the row's brief. The ask order writes a person's text
+    there alone, so the script rebuild-ai-brief then runs before the work
+    call and puts the original task and every text a person sent on the row.
+
+    The stack that creates the attempt group must call
+    stack.run_store.set(["work_task", task_name], public_task)
     before inserting attempt_with_review. Save the original request without
-    private builder instructions. ai_task does this for you.
+    private builder instructions. Save those at
+    ["builder_instructions", task_name], or a later attempt does not get
+    them. ai_task saves the original request for you.
     """
 
     stack = newStack(stackargs)
@@ -242,31 +297,48 @@ def run(stackargs):
     stack.add_substack("config0-hub:::aws::zeeter_check")
     stack.add_substack("config0-hub:::aws::check_browser")
     stack.add_substack("config0-hub:::aws::check_build")
+    stack.add_script("config0-hub:::aws::record-ai-attempt", "record")
+    stack.add_script("config0-hub:::aws::rebuild-ai-brief", "rebuild")
 
     stack.init_variables()
     stack.init_substacks()
+    stack.init_scripts()
 
     judges = json.loads(stack.judges) if stack.get_attr("judges") else []
-    if judges or stack.get_attr("final_judge_task"):
-        path = ["work_task", stack.task_name]
-        if not stack.run_store.get(path):
-            raise ValueError(
-                f"In the stack that creates the attempt group, call stack.run_store.set({json.dumps(path)}, public_task) "
-                "before inserting attempt_with_review. Save the original request without private builder instructions."
-            )
+    checks = json.loads(stack.checks) if stack.get_attr("checks") else []
+    path = ["work_task", stack.task_name]
+    if not stack.run_store.get(path):
+        raise ValueError(
+            f"In the stack that creates the attempt group, call stack.run_store.set({json.dumps(path)}, public_task) "
+            "before inserting attempt_with_review. Save the original request without private builder instructions."
+        )
 
     attempt = {"attempt_group_id": stack.attempt_group_id, "attempt": stack.attempt}
 
+    if stack.attempt > 1:
+        previous = stack.attempt - 1
+        group = stack.get_resource(match={"_id": stack.attempt_group_id}, must_be_one=True, overlay_tfstate=False)[0]
+        answer = next((entry.get("answer") for entry in group["attempts"] if entry["attempt"] == previous), None)
+        if answer and answer["kind"] == "brief":
+            stack.run_store.set(["iterations", stack.task_name, previous, "person"], answer["text"])
+            if stack.get_attr("review_key_set_name") and not (judges or checks):
+                # A second pass writes the same brief.
+                stack.rebuild.run(display=True, timeout=120, retries=2, **attempt,
+                                  human_description=f"Add the person's text to the task of attempt {stack.attempt}",
+                                  env_vars={"AI_GROUP": stack.attempt_group_id, "AI_TASK": stack.task_name,
+                                            "AI_ATTEMPT": str(stack.attempt)})
+
     work = {key: stack.get_attr(key) for key in CALL_ARGUMENTS if stack.get_attr(key) is not None}
+    work.update(_with_summary(stack))
     stack.agent_call.insert(display=True,
                             arguments={**work, **attempt,
                                        "call": "work",
                                        # Strings: a bare YAML yes would arrive as a boolean.
                                        "writes_evaluated": "no",
+                                       "task_name": stack.task_name,
                                        "call_name": f"{stack.task_name}-{stack.attempt}"},
                             human_description=f"Work of attempt {stack.attempt}")
 
-    checks = json.loads(stack.checks) if stack.get_attr("checks") else []
     check_names = _insert_checks(stack, attempt, checks)
     if (check_names or judges) and not (stack.get_attr("review_key_set_name") and stack.get_attr("final_judge_task")):
         raise ValueError("checks and judges need review_key_set_name and final_judge_task")
@@ -314,6 +386,13 @@ def run(stackargs):
                                            "writes_evaluated": "no",
                                            "call_name": f"{stack.task_name}-{stack.attempt}-review"},
                                 human_description=f"{'Final judge' if judges else 'Review'} of attempt {stack.attempt}")
+
+    # Before the ask order: when that order ends the task, nothing after it in the attempt runs.
+    stack.record.run(display=True, timeout=120, retries=2, **attempt,
+                     human_description=f"Record what attempt {stack.attempt} did", env_vars={
+        "AI_GROUP": stack.attempt_group_id,
+        "AI_ENTRY_PATH": json.dumps(["iterations", stack.task_name, stack.attempt, "turn"]),
+    })
 
     ask = {**attempt, "interactive": stack.interactive, "answer_wait_seconds": stack.answer_wait_seconds}
     if reviewed:

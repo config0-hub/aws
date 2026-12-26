@@ -1,6 +1,6 @@
 """ElastiCache access grant: one IAM role for one grantee on one cache.
 
-One grant is one internal project, c0-access-<grant id>, and this stack runs
+One grant is one internal run_definition, c0-access-<grant id>, and this stack runs
 once for it. The elasticache-access execgroup creates the role
 config0-access-<grant id>, trusted by config0-executor-remote for the grantee
 only until end_time, with one inline policy for elasticache:Connect, and one
@@ -9,7 +9,7 @@ cache's existing user group, with the level's access string. The tf_executor wri
 records the access_grant row after a successful apply, so the row's existence
 proves the role exists. Names and row fields follow the CON-11 contract (ops
 work-log 2026-09-24/con-11-access-requests/contract.md, section 2b). The
-project destroy removes the role and the user; nothing here deletes one.
+run_definition destroy removes the role and the user; nothing here deletes one.
 """
 
 from datetime import datetime

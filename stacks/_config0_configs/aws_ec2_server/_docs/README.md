@@ -26,7 +26,7 @@ in GiB. If either is missing, the stack skips `ebs_volume`.
 
 | Argument | Purpose | Default |
 |----------|---------|---------|
-| `subnet_ids` | Comma-separated subnet IDs. The stack chooses one at random. | Unset |
+| `subnet_ids` | Comma-separated subnet IDs. The stack chooses one from the hostname, so a rerun keeps the same subnet. | Unset |
 | `security_group_ids` | Comma-separated security group IDs | Unset |
 | `sg_id` | Single security group ID, used only without `security_group_ids` | Unset |
 | `associate_public_ip_address` | Request a public IP address | `true` |

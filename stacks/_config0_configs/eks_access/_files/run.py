@@ -1,13 +1,13 @@
 """EKS access grant: one IAM role for one grantee on one EKS cluster.
 
-One grant is one internal project, c0-access-<grant id>, and this stack runs
+One grant is one internal run_definition, c0-access-<grant id>, and this stack runs
 once for it. The eks-access execgroup creates the role
 config0-access-<grant id>, trusted by config0-executor-remote for the grantee
 only until end_time, with one EKS access entry and one policy association at
 the grant's level. The tf_executor write-back records the access_grant row
 after a successful apply, so the row's existence proves the role exists.
 Names and row fields follow the CON-11 contract (ops work-log
-2026-09-24/con-11-access-requests/contract.md). The project destroy removes
+2026-09-24/con-11-access-requests/contract.md). The run_definition destroy removes
 the role; nothing here deletes one.
 """
 

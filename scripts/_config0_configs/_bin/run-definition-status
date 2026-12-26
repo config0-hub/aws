@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read another project's schedules and exact run. Never wait on a foreign order."""
+"""Read another run_definition's schedules and exact run. Never wait on a foreign order."""
 
 from collections import defaultdict
 from hashlib import sha256
@@ -70,27 +70,27 @@ def _jobs(rows: list[dict]) -> tuple[list[dict], list[dict], dict[str, str]]:
             return schedules, blocked, states
 
 
-def _read_run(client: QHostClient, project: str, run: str) -> dict:
+def _read_run(client: QHostClient, run_definition: str, run: str) -> dict:
     doc = client.get_run(client.owner_id, run)
-    if doc["project_id"] != project or doc["run_id"] != run or not doc["schedule_id"]:
-        raise ValueError(f"Run {run} does not identify a schedule of project {project}")
+    if doc["run_definition_id"] != run_definition or doc["run_id"] != run or not doc["schedule_id"]:
+        raise ValueError(f"Run {run} does not identify a schedule of Run Workflow {run_definition}")
     if doc["status"] not in FAILED | {"completed", "in_progress"}:
-        raise ValueError(f"Unknown status for project {project}, run {run}: {doc['status']}")
+        raise ValueError(f"Unknown status for Run Workflow {run_definition}, run {run}: {doc['status']}")
     return doc
 
 
-def _snapshot(client: QHostClient, project: str, run: str) -> tuple[dict, dict, dict[str, str], bool]:
-    rows = client.list_schedules(client.owner_id, project_id=project)
-    summaries = client.list_runs(client.owner_id, project_id=project)
-    if any(row["project_id"] != project for row in rows + summaries):
-        raise ValueError(f"Schedule or run does not belong to project {project}")
-    doc = _read_run(client, project, run)
+def _snapshot(client: QHostClient, run_definition: str, run: str) -> tuple[dict, dict, dict[str, str], bool]:
+    rows = client.list_schedules(client.owner_id, run_definition_id=run_definition)
+    summaries = client.list_runs(client.owner_id, run_definition_id=run_definition)
+    if any(row["run_definition_id"] != run_definition for row in rows + summaries):
+        raise ValueError(f"Schedule or run does not belong to Run Workflow {run_definition}")
+    doc = _read_run(client, run_definition, run)
     schedules, blocked, states = _jobs(rows)
     runs = [{key: row[key] for key in ("run_id", "schedule_id", "status", "closed_at")} for row in summaries]
     matching = [row["schedule_id"] for row in runs if row["run_id"] == run]
     if matching != [doc["schedule_id"]]:
-        raise ValueError(f"No matching schedule for project {project}, run {run}")
-    answer = {"project_id": project, "run_id": run, "status": doc["status"], "closed_at": doc["closed_at"],
+        raise ValueError(f"No matching schedule for Run Workflow {run_definition}, run {run}")
+    answer = {"run_definition_id": run_definition, "run_id": run, "status": doc["status"], "closed_at": doc["closed_at"],
               "close_reason": doc["run_data"]["rendered"]["close_reason"] if doc["closed_at"] else None,
               "schedules": schedules, "runs": runs, "blocked": blocked}
     return answer, doc, states, not rows
@@ -111,16 +111,15 @@ def _settled(client: QHostClient | None, answer: dict, doc: dict, states: dict[s
     for schedule, state in states.items():
         if state == "blocked":
             continue
-        if schedule == doc["schedule_id"]:
+        if schedule not in latest:
+            return False
+        current = latest[schedule]
+        if current["run_id"] == doc["run_id"]:
             current = doc
-        else:
-            if schedule not in latest:
-                return False
-            current = latest[schedule]
-            if client is not None:
-                document = _read_run(client, answer["project_id"], current["run_id"])
-                if any(document[key] != value for key, value in current.items()):
-                    raise ValueError(f"Run {current['run_id']} changed after close")
+        elif client is not None:
+            document = _read_run(client, answer["run_definition_id"], current["run_id"])
+            if any(document[key] != value for key, value in current.items()):
+                raise ValueError(f"Run {current['run_id']} changed after close")
         if current["schedule_id"] != schedule or not current["closed_at"]:
             return False
         if state == "completed" and current["status"] != "completed":
@@ -136,45 +135,39 @@ def _removed(client: QHostClient, path: list, doc: dict, swept: bool) -> bool:
     last = doc
     cleanup = doc["run_data"].get("metadata", {}).get("remove", {}).get("gitops_cleanup_run_id")
     if doc["status"] == "completed" and cleanup:
-        # Match the SaaS API's projectlib.project_id.cleanup_project_id.
-        name = f"c0-gitops-cleanup-{doc['project_id']}".replace(" ", "_").lower()
-        internal = sha256(f"project.{client.owner_id}.{name}".encode()).hexdigest()
+        # Match the SaaS API's run_definition_lib.run_definition_id.cleanup_run_definition_id.
+        name = f"c0-gitops-cleanup-{doc['run_definition_id']}".replace(" ", "_").lower()
+        internal = sha256(f"run_definition.{client.owner_id}.{name}".encode()).hexdigest()
         last = _read_run(client, internal, cleanup)
         if not last["closed_at"] or last["status"] == "in_progress":
             return False
     if last["status"] == "completed" and not swept:
         return False
-    result = {"project_id": doc["project_id"], "run_id": doc["run_id"], "gitops_cleanup_run_id": cleanup,
-              "status": last["status"], "project_status": "deleted" if last["status"] == "completed" else "remove_failed",
+    result = {"run_definition_id": doc["run_definition_id"], "run_id": doc["run_id"], "gitops_cleanup_run_id": cleanup,
+              "status": last["status"], "run_definition_status": "deleted" if last["status"] == "completed" else "remove_failed",
               "close_reason": last["run_data"]["rendered"]["close_reason"]}
     write_entry(env["RUN_ID"], [*path, "remove"], result, env=env)
     if last["status"] in FAILED:
-        raise RuntimeError(f"Removal of project {doc['project_id']} stopped at run {last['run_id']}: {result['close_reason']}")
+        raise RuntimeError(f"Removal of Run Workflow {doc['run_definition_id']} stopped at run {last['run_id']}: {result['close_reason']}")
     return True
 
 
 def _wait(client: QHostClient) -> None:
-    path = json.loads(env["PROJECT_PATH"])
-    action = env["PROJECT_ACTION"]
+    path = json.loads(env["RUN_DEFINITION_PATH"])
+    action = env["RUN_DEFINITION_ACTION"]
     entries = client.list_resources(client.owner_id, resource_type="run_store", match={
         "run_id": env["RUN_ID"], "path_index": {str(i): part for i, part in enumerate(path)}})
     saved = {tuple(row["data"]["path"]): row["data"]["value"] for row in entries}
-    target = json.loads(env["PROJECT_REQUEST"]) if action == "status" else saved[(*path, action)]
-    project, run = target["project_id"], target["run_id"]
-    launch, = client.list_resources(client.owner_id, resource_type="schedule_vars", schedule_id=env["SCHEDULE_ID"])
-    data = launch["data"]
-    targets = data["arguments"].get("project_status")
-    if ("run_id" in data or data["owner_id"] != client.owner_id or data["schedule_id"] != env["SCHEDULE_ID"]
-            or not isinstance(targets, list) or project not in targets):
-        raise PermissionError(f"The launch did not list project {project} for status")
+    target = json.loads(env["RUN_DEFINITION_REQUEST"]) if action == "status" else saved[(*path, action)]
+    run_definition, run = target["run_definition_id"], target["run_id"]
     removing = action == "remove"
-    if removing and target.get("project_status") == "deleted":
+    if removing and target.get("run_definition_status") == "deleted":
         return
     key = [*path, {"remove": "destroy", "replay": "replay_status"}.get(action, "status")]
     previous = saved.get(tuple(key))
-    if previous and (previous["project_id"], previous["run_id"]) != (project, run):
-        raise ValueError(f"A different project or run already used {key}")
-    # A check/wait/run answer has no closed_at or project snapshot to reuse.
+    if previous and (previous["run_definition_id"], previous["run_id"]) != (run_definition, run):
+        raise ValueError(f"A different Run Workflow or run already used {key}")
+    # A check/wait/run answer has no closed_at or run_definition snapshot to reuse.
     if not removing and previous and previous.get("closed_at"):
         if action == "replay" and previous["status"] == "completed":
             return
@@ -183,10 +176,10 @@ def _wait(client: QHostClient) -> None:
         _, _, groups = _jobs([{**row, "schedule_data": row} for row in previous["schedules"]])
         if _settled(None, previous, named, groups):
             return
-    deadline = int(env["PROJECT_DEADLINE"])
+    deadline = int(env["RUN_DEFINITION_DEADLINE"])
     until = min(deadline, time.time() + 420)
     while time.time() < until:
-        answer, doc, states, swept = _snapshot(client, project, run)
+        answer, doc, states, swept = _snapshot(client, run_definition, run)
         write_entry(env["RUN_ID"], key, answer, env=env)
         if time.time() >= deadline:
             break
@@ -196,7 +189,7 @@ def _wait(client: QHostClient) -> None:
         elif action == "replay":
             # A Replay is not a create group. Only the exact Replay run can clear this wait.
             if answer["closed_at"] and answer["status"] in FAILED:
-                raise RuntimeError(f"Replay of project {project} failed in run {run}: {answer['close_reason']}")
+                raise RuntimeError(f"Replay of Run Workflow {run_definition} failed in run {run}: {answer['close_reason']}")
             if answer["closed_at"] and answer["status"] == "completed":
                 return
         elif _settled(client, answer, doc, states):
@@ -204,8 +197,8 @@ def _wait(client: QHostClient) -> None:
         remaining = until - time.time()
         if remaining > 0:
             time.sleep(min(15, remaining))
-    if env["PROJECT_LAST"] == "1" or time.time() >= deadline:
-        raise TimeoutError(f"Could not confirm {action} for project {project}, run {run}")
+    if env["RUN_DEFINITION_LAST"] == "1" or time.time() >= deadline:
+        raise TimeoutError(f"Could not confirm {action} for Run Workflow {run_definition}, run {run}")
 
 
 if __name__ == "__main__":

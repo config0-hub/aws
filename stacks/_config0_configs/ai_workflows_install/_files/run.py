@@ -24,7 +24,7 @@ class Main(newSchedStack):
     reports a failed install through `config0 gitops notify`. run_complete
     reports Installed after the run is terminal. saas-api checks that a key
     input variable exists before dispatch; this stack reads no secret. A
-    removal is the add-on project's `callback_delete` destroy, which never
+    removal is the add-on run_definition's `callback_delete` destroy, which never
     walks this stack's jobs, so no job has an `on_delete` edge.
     """
 
@@ -105,7 +105,7 @@ class Main(newSchedStack):
     def schedule(self):
         sched = self.new_schedule()
         sched.job = "notify_success"
-        sched.archive.timeout = 600
+        sched.archive.run_timeout = 300
         sched.archive.timewait = 30
         sched.human_description = "Record the AI workflows add-on"
         sched.on_failure = ["notify_failure"]
@@ -113,7 +113,7 @@ class Main(newSchedStack):
 
         sched = self.new_schedule()
         sched.job = "notify_failure"
-        sched.archive.timeout = 600
+        sched.archive.run_timeout = 300
         sched.archive.timewait = 30
         sched.human_description = "AI workflows add-on failure notifier"
         self.add_schedule()

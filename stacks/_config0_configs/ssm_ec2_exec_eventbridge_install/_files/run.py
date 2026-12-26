@@ -335,7 +335,7 @@ class Main(newSchedStack):
         # Create the artifact bucket, install, then record the add-on.
         sched = self.new_schedule()
         sched.job = "bucket"
-        sched.archive.timeout = 1800
+        sched.archive.run_timeout = 720
         sched.archive.timewait = 120
         sched.human_description = "Create SSM executor Lambda artifact bucket"
         sched.on_success = ["install"]
@@ -344,7 +344,7 @@ class Main(newSchedStack):
 
         sched = self.new_schedule()
         sched.job = "install"
-        sched.archive.timeout = 3600
+        sched.archive.run_timeout = 1200
         sched.archive.timewait = 120
         sched.human_description = "Install SSM EC2 executor (eventbridge)"
         sched.on_success = ["notify_success"]
@@ -353,7 +353,7 @@ class Main(newSchedStack):
 
         sched = self.new_schedule()
         sched.job = "notify_success"
-        sched.archive.timeout = 600
+        sched.archive.run_timeout = 300
         sched.archive.timewait = 30
         sched.human_description = "SSM EC2 executor add-on success notifier"
         sched.on_failure = ["notify_failure"]
@@ -361,7 +361,7 @@ class Main(newSchedStack):
 
         sched = self.new_schedule()
         sched.job = "notify_failure"
-        sched.archive.timeout = 600
+        sched.archive.run_timeout = 300
         sched.archive.timewait = 30
         sched.human_description = "SSM EC2 executor add-on failure notifier"
         self.add_schedule()

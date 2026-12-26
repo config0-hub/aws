@@ -1,0 +1,5 @@
+desc: Draft pending live validation. Propose a second GitHub repository for an ECR push role in a draft GitOps pull request.
+author: Gary Leong <gary@config0.com>
+license: GPL-3.0
+categories: [aws, ai]
+tags: [ecr, github, oidc, gitops]

@@ -1,6 +1,6 @@
 """EC2 access grant: one IAM role for one grantee on one EC2 instance.
 
-One grant is one internal project, c0-access-<grant id>, and this stack runs
+One grant is one internal run_definition, c0-access-<grant id>, and this stack runs
 once for it. It serves two target kinds: ec2 (session, port_forward, ssh) and
 ec2_windows (rdp); target_kind picks the level set. The ec2-access execgroup
 creates the role config0-access-<grant id>, trusted by config0-executor-remote
@@ -8,7 +8,7 @@ for the grantee only until end_time, with one inline policy for the level,
 scoped to the instance. The tf_executor write-back records the access_grant row
 after a successful apply, so the row's existence proves the role exists. Names
 and row fields follow the CON-11 contract (ops work-log
-2026-09-24/con-11-access-requests/contract.md, section 2b). The project destroy
+2026-09-24/con-11-access-requests/contract.md, section 2b). The run_definition destroy
 removes the role; nothing here deletes one.
 """
 

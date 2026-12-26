@@ -6,7 +6,7 @@ ai-workflows round 10, §2b, B and L1 to L3; Tailscale §2c and M4. Build plan: 
 
 ## Placement
 
-From the add-on card, saas-api places it as one internal add-on project per hostname, one
+From the add-on card, saas-api places it as one internal add-on run_definition per hostname, one
 run per add a server. Before any write it refuses unless the AI workflows add-on is
 installed and a key set exists. With port 22 it writes the SSH set's reference row on the
 add-on schedule, so the worker resolves that set into `stack.inputvars`. An author's own

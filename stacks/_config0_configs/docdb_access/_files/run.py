@@ -1,6 +1,6 @@
 """DocumentDB access grant: one IAM role and one DocumentDB user for one grantee.
 
-One grant is one internal project, c0-access-<grant id>, and this stack runs
+One grant is one internal run_definition, c0-access-<grant id>, and this stack runs
 once for it, in two steps. First the docdb-access-user script group runs on
 an existing host in the cluster's VPC, through the
 ssm_ec2_exec_eventbridge_install record selected by install_name, and

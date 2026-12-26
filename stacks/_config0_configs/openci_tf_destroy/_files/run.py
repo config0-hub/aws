@@ -254,7 +254,7 @@ def _insert_image_copy(stack):
 
 def run(stackargs):
     """Tear an openci-tf add-on install down: the destroy INSTRUCTION the
-    addon project's destroy anchor executes (saas-api ``ADDON_DESTROY_STACKS``;
+    addon run_definition's destroy anchor executes (saas-api ``ADDON_DESTROY_STACKS``;
     the anchor's schedule_vars carry the install's persistent arguments plus
     the removal attempt identity).
 
@@ -292,7 +292,7 @@ def run(stackargs):
     (the addon record included) and reports FAILED, and the next DELETE
     re-arms the deterministic anchor and re-queries. The addon record is NOT
     unrecorded here - it is the durable cleanup identity until the run
-    succeeds; run_complete's atomic by-project sweep removes it together with
+    succeeds; run_complete's atomic by-run-definition sweep removes it together with
     the schedule rows, then reports REMOVED.
     """
     import os
@@ -314,6 +314,7 @@ def run(stackargs):
     os.environ["METHOD"] = "destroy"
 
     stack = newStack(stackargs)
+    stack.archive.run_timeout = 3600
 
     # The install's persistent argument base (the same required keys as
     # openci_tf_install; saas-api overlays the removal workflow_id /

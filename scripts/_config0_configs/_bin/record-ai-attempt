@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+"""Add one attempt's entry to its task's list: the agent's own summary, then the review or the failed check."""
+
+import json
+from os import environ as env
+
+import boto3
+from config0_aws.s3 import strip_s3_uri
+from config0_qhost_client import QHostClient
+from config0_stack_runtime.run_store import write_entry
+
+
+def _summary(result_ref: str) -> str:
+    """The agent's own words from its answer, or the whole answer when its task schema took no extra field."""
+    bucket, key = strip_s3_uri(result_ref)
+    s3 = boto3.client("s3", region_name=env["AWS_DEFAULT_REGION"],
+                      aws_access_key_id=env["CONFIG0_TARGET_AWS_ACCESS_KEY_ID"],
+                      aws_secret_access_key=env["CONFIG0_TARGET_AWS_SECRET_ACCESS_KEY"],
+                      aws_session_token=env["CONFIG0_TARGET_AWS_SESSION_TOKEN"])
+    envelope = json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
+    answer = envelope["steps"][0]["output"]
+    return json.loads(answer).get("attempt_summary") or answer
+
+
+if __name__ == "__main__":
+    path = json.loads(env["AI_ENTRY_PATH"])
+    client = QHostClient.from_run_token(env["QHOST_URL"], env["QHOST_JWT_TOKEN"])
+    group = client.get_resource(client.owner_id, env["AI_GROUP"])["data"]
+    item = next(entry for entry in group["attempts"] if entry["attempt"] == path[2])
+    work, failed = item["work"], item.get("failed_check")
+    # These two checks fail when the call left no answer to read (config0_cli handlers/agent_evaluate.py).
+    answered = not failed or failed["check"] not in ("finished", "envelope")
+    entry = {"summary": _summary(work["result_ref"]) if answered else None,
+             "input_ref": f"{work['artifact_prefix']}brief.json", "output_ref": work["result_ref"]}
+    if failed:
+        entry["failed_check"] = failed
+    elif item.get("review"):
+        entry["review"] = {key: item["review"][key] for key in ("score", "findings")}
+    write_entry(env["RUN_ID"], path, entry, env=env)

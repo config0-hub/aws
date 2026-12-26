@@ -1,6 +1,6 @@
 """Redshift access grant: one IAM role for one grantee to log on to one database.
 
-One grant is one internal project, c0-access-<grant id>, and this stack runs
+One grant is one internal run_definition, c0-access-<grant id>, and this stack runs
 once for it. The redshift-access execgroup creates the role
 config0-access-<grant id>, trusted by config0-executor-remote for the grantee
 only until end_time, with one inline policy for IAM database credentials on
@@ -9,7 +9,7 @@ it on the first GetClusterCredentials call with Autocreate=true, and it stays
 the user's own. The tf_executor write-back records the access_grant row after
 a successful apply, so the row's existence proves the role exists. Names and
 row fields follow the CON-11 contract (ops work-log
-2026-09-24/con-11-access-requests/contract.md, section 2b). The project
+2026-09-24/con-11-access-requests/contract.md, section 2b). The run_definition
 destroy removes the role; nothing here deletes one.
 """
 

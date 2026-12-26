@@ -45,14 +45,10 @@ def run(stackargs):
         raise ValueError("answer_wait_seconds must be positive")
     if stack.before == "ask" and not _will_ask(stack):
         return stack.get_results()
-    script = stack.get_locked_asset(shelloutconfig=stack.connection.asset)
-    if not script:
-        raise ValueError("No lock for the notification script")
     env = {"AI_CONNECTION": "notify", "AI_SET_NAME": stack.notify_set_name,
            "AI_RUN_URL": f"{stack.app_url.rstrip('/')}/runs/{stack.run_id}",
            "AI_WINDOW": str(stack.answer_wait_seconds)}
-    stack.add_jiffy_cli(order_type="external-shellout::proxy", role="resource/cli/shellout", pargs="execute command",
-                        overide_values={"shelloutconfig": script, "env_vars": env}, timeout=60, retries=1,
-                        attempt_group_id=stack.get_attr("attempt_group_id"), attempt=stack.get_attr("attempt"),
-                        display=True, human_description="Send the run link and answer window")
+    stack.connection.run(env_vars=env, timeout=60, retries=1,
+                         attempt_group_id=stack.get_attr("attempt_group_id"), attempt=stack.get_attr("attempt"),
+                         display=True, human_description="Send the run link and answer window")
     return stack.get_results()

@@ -5,6 +5,7 @@ import json
 
 def run(stackargs):
     stack = newStack(stackargs)
+    stack.archive.run_timeout = 72000
     stack.parse.add_required(key="task", types="str")
     stack.parse.add_optional(key="builder_instructions", types="str")
     stack.parse.add_required(key="build_command", types="str")
@@ -23,10 +24,12 @@ def run(stackargs):
     stack.parse.add_required(key="repository_url", types="str")
     stack.parse.add_required(key="repository_credential_set_name", types="str")
     stack.parse.add_required(key="branch", types="str")
-    stack.parse.add_required(key="run_timeout", types="int")
+    stack.parse.add_optional(key="max_attempts", types="int", default=2)
     stack.add_substack("config0-hub:::aws::ai_task")
+    stack.add_script("config0-hub:::aws::require-ai-checks", "gate")
     stack.init_variables()
     stack.init_substacks()
+    stack.init_scripts()
 
     repo = {"hostname": stack.hostname, "repository_url": stack.repository_url,
             "repository_credential_set_name": stack.repository_credential_set_name}
@@ -43,10 +46,12 @@ def run(stackargs):
         {"area": "behavior", "task": "Check Zeeter.txt against the app and tests. Prove a defect with a concrete "
          "action, expected result and actual result. A member changing their own post is fine, changing another's "
          "is not. Trace follow, like and comment actions to the recipient's notifications. "
-         "Check current regression tests against the implementation."},
+         "Identify the smallest regression test for each failure and check that the test actually "
+         "exercises the affected code."},
         {"area": "structure", "task": "Review client and server boundaries and the build rules. Cite the dependency "
          "and consequence. A client importing a local view is fine, importing server storage is not. "
-         "Describe a repair for each lint or structure failure."},
+         "Read the imports and existing_test_diff. Name a repair and a verification command for "
+         "each violated rule. Check for bypasses such as server dependencies in inline browser scripts."},
     ]
     for judge in judges:
         judge["task"] += (" Score 10 with findings [] when every check passed and you prove no defect. "
@@ -57,16 +62,22 @@ def run(stackargs):
     turns, budget = 160, 6.5
     stack.ai_task.insert(display=True, arguments={
         **repo, "branch": stack.branch, "artifact_prefix": stack.artifact_prefix,
-        "task_name": "zeeter", "result_selector": "zeeter_group", "max_attempts": 2,
+        "task_name": "zeeter", "result_selector": "zeeter_group", "max_attempts": stack.max_attempts,
         "task": stack.task + "\nKeep browser scripts in public/ and server dependencies outside it. "
-                "Review your own diff before submitting. Reproduce and fix each confirmed reviewer finding.",
+                "Review your own diff against Zeeter.txt and BUILD.md before submitting. "
+                "For each review finding reproduce the failure in the running app or dependency check, "
+                "repair it, rerun the same check and report the before and after evidence in summary.",
         "task_schema": json.dumps({"type": "object", "required": ["summary"],
                                    "properties": {"summary": {"type": "string"}}}),
         **stack.get_tagged_vars(tag="models"), "max_turns": turns, "max_budget_usd": budget,
         "review_max_budget_usd": 0.5, "phase2complete_timeout": 3600, "threshold": 10,
         "checks": json.dumps(checks), "judges": json.dumps(judges),
-        "final_judge_task": "Require passing build, code and browser checks and no open reviewer finding. "
-        "Score 0 and copy diagnostics with repairs for a failed check. Confirm each finding against Zeeter.txt, BUILD.md and this checkout. "
-        "Score 0 with reproducible findings for any remaining issue or regression. Score 10 with findings [] only when clean.",
+        "final_judge_task": "Require both behavior and structure reviewers to score 10 with no open findings. "
+        "Compare each earlier objection to the current diff and tests. A removed assertion is not a repair. "
+        "Resolve contradictions against Zeeter.txt and BUILD.md. Score 0 for a failed check, outstanding "
+        "objection or regression. For each give the rule, evidence, repair and way to verify it. "
+        "Score 10 with findings [] only after both reviewers and all checks pass.",
     }, human_description="Build, check dependencies and answer both reviewers")
+    stack.gate.run(display=True, timeout=120, human_description="Require passing checks on the accepted head",
+                   env_vars={"AI_TASK": "zeeter", "AI_REQUIRED": json.dumps([entry["check_name"] for entry in checks])})
     return stack.get_results()

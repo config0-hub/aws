@@ -3,7 +3,7 @@
 The access_grant record identifies one service. The ecs-access policy scopes
 DescribeServices to that service but allows ExecuteCommand on every task in
 the cluster. The role trusts config0-executor-remote for the grantee until
-end_time. Destroying the internal project removes the role. See CON-11, section 2b.
+end_time. Destroying the internal run_definition removes the role. See CON-11, section 2b.
 """
 
 from datetime import datetime

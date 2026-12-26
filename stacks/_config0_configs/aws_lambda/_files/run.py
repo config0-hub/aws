@@ -64,8 +64,8 @@ def run(stackargs):
                              tags="tfvar",
                              types="str")
 
+    # Decoded below into the lambda_env_vars Terraform variable.
     stack.parse.add_optional(key="lambda_env_vars_hash",
-                             tags="tfvar",
                              types="str")
 
     stack.parse.add_optional(key="aws_default_region",

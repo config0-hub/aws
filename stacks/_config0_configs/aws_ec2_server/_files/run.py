@@ -124,11 +124,12 @@ def run(stackargs):
     stack.init_execgroups()
     stack.init_substacks()
 
-    # Choose one subnet for this instance.
+    # Choose one subnet for this instance. The hostname seeds the pick, so a
+    # rerun keeps the server in the subnet the first run chose.
     if stack.get_attr("subnet_ids"):
         avail_subnets = stack.to_list(stack.subnet_ids)
         stack.set_variable("subnet_id",
-                           random.choice(avail_subnets),
+                           random.Random(stack.hostname).choice(sorted(avail_subnets)),
                            tags="tfvar,db",
                            types="str")
 

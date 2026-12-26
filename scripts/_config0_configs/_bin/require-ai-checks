@@ -5,7 +5,7 @@ import json
 from os import environ as env
 
 
-def _require_passes(head: str, names: list[str], results: dict) -> None:
+def require_passes(head: str, names: list[str], results: dict) -> None:
     if not head or not names:
         raise ValueError('Missing work head or required checks')
     for name in names:
@@ -27,5 +27,5 @@ if __name__ == '__main__':
     item = next(entry for entry in group['attempts'] if entry['attempt'] == n)
     checks = client.list_resources(client.owner_id, resource_type='run_store', match={
         'run_id': run, 'path_index': {'0': 'checks', '1': task, '2': n}})
-    _require_passes(item['work']['diff_range']['head'], json.loads(env['AI_REQUIRED']),
+    require_passes(item['work']['diff_range']['head'], json.loads(env['AI_REQUIRED']),
                    {row['data']['path'][3]: row['data']['value'] for row in checks})

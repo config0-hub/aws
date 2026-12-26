@@ -21,6 +21,7 @@ from config0_publisher.terraform import TFConstructor
 def run(stackargs):
     """Record the EC2 public key and the SSM path to its private key."""
     stack = newStack(stackargs)
+    stack.archive.run_timeout = 600
 
     stack.parse.add_required(key="key_name",
                              tags="tfvar,db",

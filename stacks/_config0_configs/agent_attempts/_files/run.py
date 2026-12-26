@@ -78,21 +78,23 @@ def run(stackargs):
        attempt's evaluation order completed. When an evaluation order writes
        the row evaluated, the run publisher cancels the inserts still
        queued and closes the row.
-    3. Inserts empty_stack as the next deterministic order, after the last
-       attempt insert and its subtree. Its description is the selector:::
-       on the row named by result_selector, a selector in config0.yaml whose
-       match sets filter.resource_type attempt_group and keys.name the task
-       name; it is resolved when that order fires, so it reads the winning
-       attempt's result_ref. A group that ends failed fails the job, and
-       this order never runs.
+    3. With result_selector, inserts empty_stack as the next deterministic
+       order, after the last attempt insert and its subtree. Its description
+       is the selector::: on the row named by result_selector, a selector in
+       config0.yaml whose match sets filter.resource_type attempt_group and
+       keys.name the task name; it is resolved when that order fires, so it
+       reads the winning attempt's result_ref. A group that ends failed
+       fails the job, and this order never runs. Without result_selector
+       the stack ends at the last attempt: a stack inserted after this one
+       reads the row itself, as scan_agent_work does.
 
     Author warning: max_attempts times (phase2complete_timeout plus one
-    evaluation pass of at most 600 s), the job's archive.timeout and every
-    later order must fit inside run_timeout; a longer value is the author's
-    mistake.
+    evaluation pass of at most 600 s) and every later order must fit inside
+    the run's run_timeout; a longer value is the author's mistake.
     """
 
     stack = newStack(stackargs)
+    stack.archive.run_timeout = 7200
 
     # The attempt_groups row's name, unique in the run: its _id is an md5
     # over the run id and this name.
@@ -107,8 +109,9 @@ def run(stackargs):
                              default=3,
                              types="int")
 
-    # The name of the config0.yaml selector on this task's row.
-    stack.parse.add_required(key="result_selector",
+    # The name of the config0.yaml selector on this task's row. Optional:
+    # without it no empty_stack order reads the result.
+    stack.parse.add_optional(key="result_selector",
                              types="str")
 
     # The call, as agent_call takes it.
@@ -161,14 +164,9 @@ def run(stackargs):
                              types="str")
 
     # P per attempt, short enough by default that three attempts, the
-    # server and its removal fit the default 4800 s job.
+    # server and its removal fit this stack's run_timeout.
     stack.parse.add_optional(key="phase2complete_timeout",
                              default=1200,
-                             types="int")
-
-    # The run clock of an ai project that runs this stack (at most 86400 s).
-    stack.parse.add_optional(key="run_timeout",
-                             default=7200,
                              types="int")
 
     stack.add_substack("config0-hub:::aws::agent_call")
@@ -201,6 +199,9 @@ def run(stackargs):
                                     "call_name": f"{stack.task_name}-{attempt}",
                                 },
                                 human_description=f'Attempt {attempt} of "{stack.task_name}"')
+
+    if not stack.get_attr("result_selector"):
+        return stack.get_results()
 
     # The next deterministic order: no attempt fields, so the sweep never
     # cancels it; it depends on the last attempt insert and its subtree.

@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""Install one program as claude and pi on an agent server. It prints planted results and calls no model."""
+
+import inspect
+import json
+import os
+import shlex
+import time
+
+VERSION = "planted-results-1"
+# Both waits share this clock. It ends before the order's 600 seconds, so the script gives its own reason.
+WAIT_SECONDS = 540
+
+
+def _program(results, version):
+    """Runs on the server under the runner daemon, which passes only PATH, HOME, LANG and one key."""
+    import json
+    from pathlib import Path
+    import subprocess
+    import sys
+    import uuid
+
+    def emit(kind, **fields):
+        print(json.dumps({"type": kind, **fields}), flush=True)
+
+    def answer(brief):
+        entry = next((entry for entry in results if all(text in brief for text in entry["when"])), None)
+        if entry is None:
+            sys.exit(f"No planted result matches this brief: {brief[:500]!r}")
+        if "sleep" in entry:
+            subprocess.run(["sleep", str(entry["sleep"])], check=True)
+        if "append" in entry:
+            with Path(entry["append"]["file"]).open("a") as file:
+                file.write(entry["append"]["line"] + "\n")
+        return entry["result"]
+
+    if sys.argv[1:] == ["--version"]:
+        print(version)
+    elif Path(sys.argv[0]).name == "claude":
+        # One process takes every turn, a repair included.
+        session = str(uuid.uuid4())
+        emit("system", subtype="init", session_id=session)
+        for line in sys.stdin:
+            result = answer(json.loads(line)["message"]["content"])
+            emit("result", subtype="success", session_id=session, total_cost_usd=0,
+                 structured_output=result, result=json.dumps(result))
+    else:
+        # One process is one turn. An exit after turn_start leaves the spend unknown, so the daemon does not resume it.
+        brief = sys.stdin.read()
+        emit("session", version=3, id=sys.argv[sys.argv.index("--session-id") + 1])
+        emit("turn_start")
+        result = answer(brief)
+        emit("turn_end", message={"role": "assistant", "stopReason": "stop",
+                                  "content": [{"type": "text", "text": json.dumps(result)}],
+                                  "usage": {"cost": {"total": 0}}})
+        emit("agent_end")
+        emit("agent_settled")
+
+
+def _source(results):
+    return f"#!/usr/bin/python3\n{inspect.getsource(_program)}\n_program({ascii(results)}, {VERSION!r})\n"
+
+
+def _install():
+    import boto3
+
+    env = os.environ
+    instance = env["AI_INSTANCE"]
+    ssm = boto3.client("ssm", region_name=env["AI_REGION"],
+                       aws_access_key_id=env["CONFIG0_TARGET_AWS_ACCESS_KEY_ID"],
+                       aws_secret_access_key=env["CONFIG0_TARGET_AWS_SECRET_ACCESS_KEY"],
+                       aws_session_token=env["CONFIG0_TARGET_AWS_SESSION_TOKEN"])
+    deadline = time.monotonic() + WAIT_SECONDS
+    while time.monotonic() < deadline:
+        rows = ssm.describe_instance_information(
+            Filters=[{"Key": "InstanceIds", "Values": [instance]}])["InstanceInformationList"]
+        if rows and rows[0]["PingStatus"] == "Online":
+            break
+        time.sleep(5)
+    else:
+        raise TimeoutError(f"{instance} did not register with Systems Manager in {WAIT_SECONDS} seconds")
+
+    # The first boot installs both CLIs before the unit starts. Leave the unit and the daemon untouched.
+    command = f"""set -eu
+until systemctl is-active --quiet config0-agent-runner.service; do sleep 3; done
+test "$(hostname)" = {shlex.quote(env["AI_HOSTNAME"])}
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+cat > "$tmp" <<'PLANTED'
+{_source(json.loads(env["AI_RESULTS"]))}PLANTED
+for cli in claude pi; do
+    location=$(command -v "$cli")
+    install -m 0755 "$tmp" "$location"
+    test "$(runuser -u config0-agent -- "$cli" --version)" = {VERSION}
+done"""
+    left = str(max(1, int(deadline - time.monotonic())))
+    command_id = ssm.send_command(InstanceIds=[instance], DocumentName="AWS-RunShellScript",
+                                  Parameters={"commands": [command], "executionTimeout": [left]})["Command"]["CommandId"]
+    while time.monotonic() < deadline:
+        rows = ssm.list_command_invocations(CommandId=command_id, InstanceId=instance)["CommandInvocations"]
+        if rows and rows[0]["Status"] == "Success":
+            print(f"claude and pi on {env['AI_HOSTNAME']} ({instance}) now print planted results: {VERSION}")
+            return
+        if rows and rows[0]["Status"] not in ("Pending", "InProgress", "Delayed"):
+            failed = ssm.get_command_invocation(CommandId=command_id, InstanceId=instance)
+            raise RuntimeError(f"Systems Manager command {command_id} ended {rows[0]['Status']}: "
+                               f"{failed['StandardErrorContent'].strip()[-2000:]}")
+        time.sleep(3)
+    raise TimeoutError(f"Systems Manager command {command_id} did not finish in time")
+
+
+if __name__ == "__main__":
+    _install()

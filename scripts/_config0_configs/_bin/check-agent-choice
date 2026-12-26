@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""Fail unless the agent's answer for CALL_NAME in this run is a name in CHOICES."""
+
+import json
+from os import environ as env
+
+
+def _answer() -> dict:
+    """The agent's task result for CALL_NAME in this run, read as zeeter-check reads it."""
+    import boto3
+    from config0_aws.s3 import strip_s3_uri
+    from config0_qhost_client import QHostClient
+
+    client = QHostClient.from_run_token(env["QHOST_URL"], env["QHOST_JWT_TOKEN"])
+    rows = client.list_resources(client.owner_id, resource_type="agent_result", name=env["CALL_NAME"],
+                                 match={"run_id": env["RUN_ID"]})
+    if len(rows) != 1:
+        raise ValueError(f"Expected one agent result named {env['CALL_NAME']} in this run, found {len(rows)}")
+    call = rows[0]["data"]
+    if call["status"] != "succeeded" or not call.get("result_ref"):
+        raise ValueError(f"The agent call {env['CALL_NAME']} did not succeed: {call['status']} {call.get('error')}")
+    bucket, key = strip_s3_uri(call["result_ref"])
+    s3 = boto3.client("s3", region_name=env["AWS_DEFAULT_REGION"],
+                      aws_access_key_id=env["CONFIG0_TARGET_AWS_ACCESS_KEY_ID"],
+                      aws_secret_access_key=env["CONFIG0_TARGET_AWS_SECRET_ACCESS_KEY"],
+                      aws_session_token=env["CONFIG0_TARGET_AWS_SESSION_TOKEN"])
+    envelope = json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
+    if envelope["trigger_id"] != call["trigger_id"]:
+        raise ValueError(f"The result at {call['result_ref']} is not from the call {env['CALL_NAME']}")
+    return json.loads(envelope["steps"][0]["output"])
+
+
+def main() -> None:
+    choices = json.loads(env["CHOICES"])
+    name = _answer()[env["KIND"]]
+    if name not in choices:
+        raise ValueError(f"The agent chose {name!r}, which is not one of: {', '.join(choices)}")
+    print(f"The agent chose {name}: {choices[name]}")
+
+
+if __name__ == "__main__":
+    main()

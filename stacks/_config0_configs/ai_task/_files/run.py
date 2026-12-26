@@ -83,8 +83,16 @@ def _check_calls(stack):
     if not isinstance(task_schema, dict):
         raise ValueError("task_schema must be a JSON object, a JSON Schema")
     validator_for(task_schema).check_schema(task_schema)
+    if stack.get_attr("acceptance_schema"):
+        acceptance = json.loads(stack.acceptance_schema)
+        if not isinstance(acceptance, (dict, bool)):
+            raise ValueError("acceptance_schema must be a JSON Schema")
+        validator_for(acceptance).check_schema(acceptance)
     calls = [(stack.adapter, stack.key_set_name)]
     if stack.get_attr("review_key_set_name"):
+        budget = stack.get_attr("review_max_budget_usd")
+        if budget is not None and budget <= 0:
+            raise ValueError("review_max_budget_usd must be above 0")
         calls.append((stack.review_adapter, stack.review_key_set_name))
         if stack.get_attr("review_task_schema"):
             review_schema = json.loads(stack.review_task_schema)
@@ -139,8 +147,12 @@ def run(stackargs):
     judge (a review call with final_judge_task) in place of the review.
     Each judge reviews with the review model and key.
 
-    Rows per attempt: eleven with no review model named, seventeen with
-    one, thirteen when failed work makes the review run empty (design J1).
+    The task keeps its original text and a list of what each attempt did,
+    and the next attempt gets both: see attempt_with_review.
+
+    Rows per attempt: twelve with no review model named, eighteen with one,
+    fourteen when failed work makes the review run empty (design J1). One
+    more with a plain review after a person's text.
 
     Author warning: answer_wait_seconds defaults to 8 h. For each attempt,
     the work's and the review's phase2complete_timeout, two evaluation
@@ -149,12 +161,13 @@ def run(stackargs):
     they can still queue on one server), answer_wait_seconds when
     interactive is yes, and the ask order's two passes; max_attempts times
     that, plus every
-    later order, must fit inside the job's archive.timeout and run_timeout
-    (at most 86400 s). No clock is ever extended; a longer value is the
-    author's mistake.
+    later order, must fit inside the run's run_timeout (at most 86400 s).
+    No clock is ever extended; a longer value is the author's mistake.
     """
 
     stack = newStack(stackargs)
+    # The cap: the 8 h answer wait alone exceeds a smaller number.
+    stack.archive.run_timeout = 86400
 
     # The attempt_groups row's name, unique in the run: its _id is an md5
     # over the run id and this name.
@@ -252,7 +265,9 @@ def run(stackargs):
                              types="int")
 
     # yes: an attempt below the threshold, or failed with attempts left,
-    # waits for a person's answer. A string: a bare YAML yes is a boolean.
+    # waits for a person's answer. A failed build check never asks: the next
+    # attempt starts by rule, and on the last attempt the run fails.
+    # A string: a bare YAML yes is a boolean.
     stack.parse.add_optional(key="interactive",
                              default="no",
                              choices=["yes", "no"],
@@ -280,12 +295,6 @@ def run(stackargs):
     stack.parse.add_optional(key="final_judge_task",
                              types="str")
 
-    # The run clock of an ai project that runs this stack, at most 86400 s.
-    # The default is the cap: the 8 h answer wait alone exceeds a smaller one.
-    stack.parse.add_optional(key="run_timeout",
-                             default=86400,
-                             types="int")
-
     stack.add_substack("config0-hub:::aws::attempt_with_review")
     stack.add_substack("config0-hub:::config0_core::empty_stack")
 
@@ -298,10 +307,11 @@ def run(stackargs):
 
     _check_calls(stack)
 
+    # The author's request, never rewritten. Every later attempt, judge and reviewer gets it, without the
+    # builder's private instructions.
+    stack.run_store.set(["work_task", stack.task_name], stack.task)
     brief = stack.task
     if stack.get_attr("final_judge_task"):
-        # Judges read the author's request on every attempt, never the builder's private instructions.
-        stack.run_store.set(["work_task", stack.task_name], stack.task)
         private = stack.run_store.get(["builder_instructions", stack.task_name])
         if private:
             brief += "\n" + private

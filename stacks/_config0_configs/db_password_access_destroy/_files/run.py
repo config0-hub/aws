@@ -1,7 +1,7 @@
 """Remove a database password access grant: the destroy INSTRUCTION of a
-db_password grant project.
+db_password grant run_definition.
 
-The grant project's destroy anchor runs this stack (saas-api
+The grant run_definition's destroy anchor runs this stack (saas-api
 ``ACCESS_DESTROY_STACKS``) with the grant's persistent arguments plus the
 generic callback_delete ones: parallel_ids names the one grant schedule. A
 host order has no destroy of its own, so this stack first runs the
@@ -16,7 +16,7 @@ as create select the values passed plainly in the drop order's env. Missing
 selected values fail loud. Then delete_resources_by_time removes the
 access_grant row and the permanent SSM password parameter with its secret row.
 delete_schedules removes the schedules, and the final callback removes the
-project's SaaS traces. The drop precedes generic deletion.
+run_definition's SaaS traces. The drop precedes generic deletion.
 
 With keep_database_user true (a removal whose drop cannot log on) no drop
 order is placed: the database user stays, and the run logs a warning naming
@@ -74,12 +74,12 @@ def _drop_user_on_rds(stack, db_user):
 
 # DUP-128ad001: twin in aws/stacks/_config0_configs/db_password_access/_files/run.py
 def _admin_credential(stack, key):
-    """The value the argument ``key`` selects from the grant project's
+    """The value the argument ``key`` selects from the grant run_definition's
     resolved input variables. The error never echoes the argument: a literal
     credential passed by mistake stays out of the log."""
     value = stack.inputvars.get(stack.get_attr(key))
     if not value:
-        raise ValueError(f"{key} names no key of the grant project's input variables")
+        raise ValueError(f"{key} names no key of the grant Run Workflow's input variables")
     return value
 
 

@@ -17,7 +17,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 
 class Main(newSchedStack):
-    """Write a finished project's execution groups into the user's GitOps
+    """Write a finished run_definition's execution groups into the user's GitOps
     repo as two direct commits on main: the day-one code folders, then the managed
     private replay stack (plan "Day-one code" contract; replay plan phase 2
     build step 4, human decision 2026-09-14: no pull request).
@@ -30,7 +30,7 @@ class Main(newSchedStack):
                          execgroups' published blobs, the day-one code commit and
                          the managed-stack commit pushed directly to main,
                          allowed_state_pairs registration, the `pipeline`
-                         record. Idempotent on `<project_id>:<frontier_hash>`
+                         record. Idempotent on `<run_definition_id>:<frontier_hash>`
                          — a duplicate run returns the same commits.
         notify_success / notify_failure
                          one typed run_result row through `config0 gitops
@@ -44,15 +44,15 @@ class Main(newSchedStack):
     def __init__(self, stackargs):
         newSchedStack.__init__(self, stackargs)
 
-        # The SOURCE project's identity, FROZEN at its first dispatch —
-        # saas-api passes it from the project_config row's data.gitops.
-        # Not "project_id" / "project_name": both are Stack built-ins bound to
-        # the DISPATCH project (the internal c0-day-one-code-<name> project this
+        # The SOURCE run_definition's identity, FROZEN at its first dispatch —
+        # saas-api passes it from the run_definition_config row's data.gitops.
+        # Not "run_definition_id" / "run_definition_name": both are Stack built-ins bound to
+        # the DISPATCH run_definition (the internal c0-day-one-code-<name> run_definition this
         # stack runs under) and the runtime refuses declared keys that shadow
         # one. Under the built-in name the frontier check targeted the
-        # dispatch project and could never see itself completed (defect 34).
-        self.parse.add_required(key="gitops_project_id", types="str")
-        self.parse.add_required(key="gitops_project_name", types="str")
+        # dispatch run_definition and could never see itself completed (defect 34).
+        self.parse.add_required(key="gitops_run_definition_id", types="str")
+        self.parse.add_required(key="gitops_run_definition_name", types="str")
         self.parse.add_required(key="owner_id", types="str")
         self.parse.add_required(key="repo_owner", types="str")   # GitHub owner
         self.parse.add_required(key="repo_name", types="str")    # bare repo name
@@ -72,10 +72,10 @@ class Main(newSchedStack):
                                     self.stack.bucket_names["stateful"])
 
         # The pipeline record's deterministic id — the same recipe the
-        # config0_cli record builder applies (md5("pipeline:" + project_id)).
+        # config0_cli record builder applies (md5("pipeline:" + run_definition_id)).
         self.stack.set_variable(
             "pipeline_resource_id",
-            hashlib.md5(f"pipeline:{self.stack.gitops_project_id}".encode()).hexdigest())
+            hashlib.md5(f"pipeline:{self.stack.gitops_run_definition_id}".encode()).hexdigest())
 
     def _notify(self, status, error=None):
         """Emit the gitops status-producer order (`config0 gitops notify`)."""
@@ -86,7 +86,7 @@ class Main(newSchedStack):
             f"workflow_id={self.stack.workflow_id}",
             f"owner={self.stack.owner_id}",
             "kind=run_result",
-            f"key=day-one-code:{self.stack.gitops_project_id}",
+            f"key=day-one-code:{self.stack.gitops_run_definition_id}",
             f"attempt_id={self.stack.attempt_id}",
             f"status={status}",
             f"resource_id={self.stack.pipeline_resource_id}",
@@ -109,8 +109,8 @@ class Main(newSchedStack):
 
         parts = [
             "config0", "gitops", "day-one-code",
-            f"project_id={self.stack.gitops_project_id}",
-            f"project_name={self.stack.gitops_project_name}",
+            f"run_definition_id={self.stack.gitops_run_definition_id}",
+            f"run_definition_name={self.stack.gitops_run_definition_name}",
             f"owner_id={self.stack.owner_id}",
             f"repo_owner={self.stack.repo_owner}",
             f"repo_name={self.stack.repo_name}",
@@ -151,7 +151,7 @@ class Main(newSchedStack):
         # "Removal rules": retained GitHub history; records swept elsewhere).
         sched = self.new_schedule()
         sched.job = "day_one_code"
-        sched.archive.timeout = 1800
+        sched.archive.run_timeout = 1200
         sched.archive.timewait = 30
         sched.human_description = "gitops day-one code: repo tree + commits on main"
         sched.on_success = ["notify_success"]
@@ -160,7 +160,7 @@ class Main(newSchedStack):
 
         sched = self.new_schedule()
         sched.job = "notify_success"
-        sched.archive.timeout = 600
+        sched.archive.run_timeout = 300
         sched.archive.timewait = 30
         sched.human_description = "gitops day-one code: success notifier"
         sched.on_failure = ["notify_failure"]
@@ -168,7 +168,7 @@ class Main(newSchedStack):
 
         sched = self.new_schedule()
         sched.job = "notify_failure"
-        sched.archive.timeout = 600
+        sched.archive.run_timeout = 300
         sched.archive.timewait = 30
         sched.human_description = "gitops day-one code: failure notifier"
         self.add_schedule()

@@ -1,0 +1,5 @@
+desc: Draft pending live validation. Propose a reviewed infrastructure change from main.
+author: Gary Leong <gary@config0.com>
+license: GPL-3.0
+categories: [aws, ai]
+tags: [gitops, terraform, maintenance]

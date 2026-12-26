@@ -21,8 +21,8 @@ from jsonschema.validators import validator_for
 
 # Every value the submit order's fire pass reads from its inputted values
 # (config0_cli handlers/agent_submit.py), copied from the stack arguments.
-# No task for a work call or a plain review: the fire pass runs the attempt
-# group row's current brief. A judge and the final judge carry their task.
+# No task for work at attempt 1 or a plain review: the fire pass runs the attempt
+# group row's current brief. Later work, a judge and the final judge carry their task.
 SUBMIT_KEYS = (
     "call", "call_name", "adapter", "model", "key_set_name",
     "repository_url", "branch", "repository_credential_set_name",
@@ -100,6 +100,40 @@ def _check_results(stack, names, entry):
     return results
 
 
+def _work_task(stack):
+    """The author's original request, as the stack that created the attempt group saved it."""
+    work_task = stack.run_store.get(["work_task", stack.task_name])
+    if not work_task:
+        raise ValueError(f"Missing work task of {stack.task_name!r}")
+    return work_task
+
+
+def _next_task(stack):
+    """A later attempt's work: the original task, then every earlier attempt's entry in order, nothing merged."""
+    private = stack.run_store.get(["builder_instructions", stack.task_name])
+    entries = stack.run_store.get(["iterations", stack.task_name]) or {}
+    parts = [f"Task: {_work_task(stack)}" + (f"\n{private}" if private else "")]
+    for number in range(1, stack.attempt):
+        if "turn" not in entries.get(number, {}):
+            raise ValueError(f"No entry for attempt {number} at iterations / {stack.task_name}: attempt_with_review "
+                             "writes one before each ask order")
+        turn, person = entries[number]["turn"], entries[number].get("person")
+        lines = [f"Attempt {number}, what was done: {turn['summary'] or 'The call ended before the agent could say.'}"]
+        if "failed_check" in turn:
+            failed = turn["failed_check"]
+            lines.append(f"Attempt {number}, failed check: {failed['check']}. {failed['reason']}")
+        else:
+            lines.append(f"Attempt {number}, review: {turn['review']['score']} of 10.")
+            lines += [f"- {finding.strip()}" for finding in turn["review"]["findings"] if finding.strip()]
+        if person:
+            lines.append(f"A person added after attempt {number}: {person}")
+        parts.append("\n".join(lines))
+    parts.append("Read all of it and work out what is left to do. A later attempt may have fixed an earlier finding. "
+                 "Reproduce each open finding with the command or step it names, unless the task tells you not to "
+                 "run it. Fix each confirmed defect and rerun the check if the task allows it.")
+    return "\n\n".join(parts)
+
+
 def _checked_task(stack, group, limits):
     """Only the final judge compares this attempt with the earlier evidence."""
     entries = {entry["attempt"]: entry for entry in group["attempts"]}
@@ -114,19 +148,19 @@ def _checked_task(stack, group, limits):
             f"{stack.task}\n\nIf the review task supplies a command to run, copy it exactly. On failure, compare "
             "the command character by character. Correct your transcription and rerun it if needed.")
     # The current brief can be in S3 and can include private instructions for the builder.
-    work_task = stack.run_store.get(["work_task", stack.task_name])
-    if not work_task:
-        raise ValueError(f"Missing work task for the judges of {stack.task_name!r}")
-    task += f"\n\nThe task this attempt worked on:\n{json.dumps(work_task)}"
-    if not stack.get_attr("check_names"):
-        return task
-    names = json.loads(stack.check_names)
-    checks = _check_results(stack, names, current)
-    task += ("\n\nReport each verified failure on this work head as a separate defect to repair. "
-             "Copy first_error exactly when present and include every other failed case and observation "
-             "from the current summary. Use the summary if first_error is absent or the check head differs. "
-             "Report verification problems separately. Earlier results and test diffs are for comparison only.")
-    task += f"\n\nCheck results for this attempt, by name:\n{json.dumps(checks, sort_keys=True)}"
+    task += f"\n\nThe task this attempt worked on:\n{json.dumps(_work_task(stack))}"
+    # Each text a person sent is added to the task.
+    for number, entry in sorted(entries.items()):
+        if number < stack.attempt and (entry.get("answer") or {}).get("kind") == "brief":
+            task += f"\n\nA person added after attempt {number}: {json.dumps(entry['answer']['text'])}"
+    names = json.loads(stack.check_names) if stack.get_attr("check_names") else []
+    if names:
+        checks = _check_results(stack, names, current)
+        task += ("\n\nReport each verified failure on this work head as a separate defect to repair. "
+                 "Copy first_error exactly when present and include every other failed case and observation "
+                 "from the current summary. Use the summary if first_error is absent or the check head differs. "
+                 "Report verification problems separately. Earlier results and test diffs are for comparison only.")
+        task += f"\n\nCheck results for this attempt, by name:\n{json.dumps(checks, sort_keys=True)}"
     if stack.call == "review" and stack.attempt > 1:
         history = {}
         for number, entry in entries.items():
@@ -134,10 +168,11 @@ def _checked_task(stack, group, limits):
                 continue
             review = entry.get("review") or {}
             history[number] = {
-                "checks": _check_results(stack, names, entry),
                 "verdicts": stack.run_store.get(["ai-eval", stack.task_name, number]) or {},
                 "review": {key: review[key] for key in REVIEW_RESULT_KEYS if key in review},
             }
+            if names:
+                history[number]["checks"] = _check_results(stack, names, entry)
         task += ("\n\nEarlier attempts are for comparison only. Their errors are not this attempt's results."
                  f" History by number:\n{json.dumps(history, sort_keys=True)}")
     return task
@@ -152,6 +187,14 @@ def run(stackargs):
     order's fire pass runs the row's current brief: brief 1, or brief n
     that the previous attempt wrote. Then it inserts agent_evaluate, whose
     order decides the call.
+
+    A work call with a task_name reads the turn list: from attempt 2 on, its
+    submit order carries the original task from work_task / task_name, the
+    builder's own text from builder_instructions / task_name when there is
+    one, then every entry at iterations / task_name in attempt order.
+    attempt_with_review passes task_name and writes the entries. The text is
+    built here, not passed as an argument: a selector::: that an agent wrote
+    in its summary would be resolved there.
 
     call review (design J2): a second model reads the work's diff against
     brief n, at the turn after the work's evaluation. Failed work emits
@@ -210,6 +253,7 @@ def run(stackargs):
                              types="str")
 
     # A judge's and the final judge's run store path: ai-eval / task_name / attempt / area.
+    # On a work call it names the turn list the next attempt reads: iterations / task_name.
     stack.parse.add_optional(key="task_name",
                              types="str")
 
@@ -319,11 +363,16 @@ def run(stackargs):
 
     overide_values = {key: stack.get_attr(key) for key in SUBMIT_KEYS if stack.get_attr(key) is not None}
     overide_values["task_schema"] = task_schema
-    if stack.get_attr("task"):
+    task = stack.get_attr("task")
+    if stack.call == "work" and stack.get_attr("task_name") and stack.attempt > 1:
+        task = _next_task(stack)
+    if task:
         limits = (f"You have {stack.max_turns} turns and {stack.max_budget_usd:g} USD. Return before either limit."
                   if stack.adapter == "claude" else f"You have {stack.max_budget_usd:g} USD. Return before the spending limit.")
         if stack.call == "work":
-            overide_values["task"] = f"Attempt {stack.attempt} of {group['max_attempts']}. {limits}\n\n{stack.task}"
+            # From attempt 2 the submit order says which attempt this is.
+            number = f"Attempt 1 of {group['max_attempts']}. " if stack.attempt == 1 else ""
+            overide_values["task"] = f"{number}{limits}\n\n{task}"
         else:
             overide_values["task"] = _checked_task(stack, group, limits)
     if stack.call == "review" and stack.get_attr("task"):
@@ -344,16 +393,10 @@ def run(stackargs):
             raise ValueError("server_labels must be a JSON object of label names to values")
         overide_values["server_labels"] = server_labels
 
-    stack.add_jiffy_cli(order_type="agent-server-submit::api",
-                        role="agent/server/submit",
-                        pargs="agent server submit",
-                        overide_values=overide_values,
-                        timeout=900,
-                        retries=1,
-                        attempt_group_id=stack.attempt_group_id,
-                        attempt=stack.attempt,
-                        display=True,
-                        human_description=f'Submit "{stack.call_name}", attempt {stack.attempt}')
+    stack.add_agent_submit_order(arguments=overide_values,
+                                 attempt_group_id=stack.attempt_group_id,
+                                 attempt=stack.attempt,
+                                 human_description=f'Submit "{stack.call_name}", attempt {stack.attempt}')
 
     evaluate_arguments = {
         "attempt_group_id": stack.attempt_group_id,

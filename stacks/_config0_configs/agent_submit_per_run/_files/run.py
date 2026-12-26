@@ -80,12 +80,12 @@ def run(stackargs):
        or cancelled call removes nothing: the server, its queue and its role
        stay for the user.
 
-    Author warning: the job's archive.timeout (spec: schedule: in
-    config0.yaml; 4800 s by default) must cover the server, the park and the
-    removal, and fit inside run_timeout.
+    Author warning: the server, the park and the removal must fit inside the
+    run's run_timeout.
     """
 
     stack = newStack(stackargs)
+    stack.archive.run_timeout = 7200
 
     # The server: where it runs and what it may write.
     stack.parse.add_required(key="subnet_id",
@@ -148,13 +148,9 @@ def run(stackargs):
                              types="str")
 
     # P, short enough by default that the server, the park and the removal
-    # fit the default 4800 s job.
+    # fit this stack's run_timeout.
     stack.parse.add_optional(key="phase2complete_timeout",
                              default=1800,
-                             types="int")
-
-    stack.parse.add_optional(key="run_timeout",
-                             default=7200,
                              types="int")
 
     stack.add_substack("config0-hub:::aws::agent_server")

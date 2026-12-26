@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the settled build's evidence. A failed build ends this attempt, not the group."""
+"""Record build evidence and return failed checks to the next attempt."""
 
 import json
 from os import environ as env
@@ -8,7 +8,7 @@ import shlex
 
 from config0_publisher.resource.aws_executor import AWSAsyncExecutor
 from config0_qhost_client import QHostClient
-from config0_stack_runtime.run_store import write_entry
+from config0_stack_runtime.run_store import read_entry, write_entry
 
 
 def _build_result() -> dict:
@@ -34,7 +34,7 @@ def _build_result() -> dict:
         diagnostic = ("\n".join(lines) if head else output).strip()
         failure = re.search(r"(?m)^[ \t]*(?:not ok |FAIL[: ]|FAILED |ERROR[: ])", diagnostic)
         detail = diagnostic[failure.start():][:4000] if failure else diagnostic[-4000:]
-        error = f"{invocation}\nBuild failed: {detail or 'No command output.'}"
+        error = f"Build failed: {detail or 'No command output.'}\n{invocation}"
     elif not head:
         error = "The build left no checkout marker."
     else:
@@ -44,7 +44,23 @@ def _build_result() -> dict:
             "log_ref": f"{env['QHOST_URL'].rstrip('/')}/api/v1/orders/{env['RUN_ID']}/{env['AI_BUILD_ORDER']}/logs"}
 
 
-def _fail_attempt(task: str, attempt: int, reason: str) -> None:
+def _check_failures(path: list, head: str, handoff: bool) -> dict:
+    checks = read_entry(env["RUN_ID"], path, env=env) or {}
+    failures = {}
+    for name in json.loads(env["AI_REQUIRED"]):
+        check = checks.get(name)
+        if not check or not head or check.get("head") != head:
+            failures[name] = f"No verified {name} result for {head}."
+        elif handoff and name != "build" and check["status"] == "failed":
+            # A person may take a tested branch with failures, never an untested branch.
+            continue
+        elif check["status"] != "passed":
+            failures[name] = check["summary"]
+    return failures
+
+
+def _record_failure(path: list, error: str | None = None) -> None:
+    _, task, attempt = path[:3]
     client = QHostClient.from_run_token(env["QHOST_URL"], env["QHOST_JWT_TOKEN"])
     row = client.get_resource(client.owner_id, env["AI_GROUP"])
     if not row or row["resource_type"] != "attempt_group":
@@ -53,23 +69,40 @@ def _fail_attempt(task: str, attempt: int, reason: str) -> None:
     if (group["run_id"], group["name"], group["attempt"], group["status"]) != (env["RUN_ID"], task, attempt, "in_progress"):
         raise ValueError(f"{task} attempt {attempt} is not in progress in this run")
     item = next(entry for entry in group["attempts"] if entry["attempt"] == attempt)
-    if item["work"]["diff_range"]["head"] != env["AI_HEAD"]:
-        raise ValueError("The work head changed before the build was recorded")
-    failure = {"check": "build", "reason": reason}
+    if item["outcome"] == "failed":
+        # A failed work call or build already supplied the next brief's reason.
+        return
+    head = item["work"]["diff_range"]["head"]
+    if error is not None:
+        if head != env["AI_HEAD"]:
+            raise ValueError("The work head changed before the build was recorded")
+        failure = {"check": "build", "reason": error}
+    else:
+        handoff = env["AI_MODE"] == "repair" and attempt == group["max_attempts"]
+        failures = _check_failures(path, head, handoff)
+        if not failures:
+            return
+        failure = {"check": ", ".join(failures), "reason": "\n".join(
+            f"{name}: {detail}" for name, detail in failures.items())}
+    # The run page shows this output as the order's log.
+    print(f"Failed checks: {failure['check']}\n{failure['reason']}")
     item.update(outcome="failed", failed_check=failure)
     written = client.compare_and_set_resource(
         client.owner_id, {"_id": row["_id"], "resource_type": row["resource_type"], "data": group},
         expected_updated_at=row["updated_at"], actor_owner_id=None)
     if not written or written["data"]["status"] != "in_progress" or written["data"]["attempt"] != attempt:
-        raise RuntimeError(f"Attempt group {row['_id']} moved while recording the failed build")
+        raise RuntimeError(f"Attempt group {row['_id']} moved while recording failed checks")
     saved = next(entry for entry in written["data"]["attempts"] if entry["attempt"] == attempt)
     if saved.get("outcome") != "failed" or saved.get("failed_check") != failure:
-        raise RuntimeError(f"QHost did not record the failed build of {task} attempt {attempt}")
+        raise RuntimeError(f"QHost did not record the failed checks of {task} attempt {attempt}")
 
 
 if __name__ == "__main__":
     path = json.loads(env["AI_CHECK_PATH"])
-    result = _build_result()
-    write_entry(env["RUN_ID"], path, result, env=env)
-    if result["status"] == "failed":
-        _fail_attempt(path[1], path[2], result["first_error"])
+    if "AI_REQUIRED" in env:
+        _record_failure(path)
+    else:
+        result = _build_result()
+        write_entry(env["RUN_ID"], path, result, env=env)
+        if result["status"] == "failed":
+            _record_failure(path, result["first_error"])

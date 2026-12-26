@@ -6,7 +6,7 @@ S3 bucket is its OWN stack with its OWN state, recorded to the resources DB; the
 stack finds the bucket by a SELECTOR query. No shared terraform state, no bucket name
 threaded through run.py memory.
 
-## Composition — project-level config0.yaml (mirrors vpc-rds-multistack)
+## Composition — run-definition-level config0.yaml (mirrors vpc-rds-multistack)
 ```
 stacks:
   lambda_bucket:   # the existing aws_s3_bucket stack — creates + records the bucket (resource_type cloud_storage),

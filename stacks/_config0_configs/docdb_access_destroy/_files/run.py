@@ -1,7 +1,7 @@
 """Remove a DocumentDB access grant: the destroy INSTRUCTION of a docdb grant
-project.
+run_definition.
 
-The grant project's destroy anchor runs this stack (saas-api
+The grant run_definition's destroy anchor runs this stack (saas-api
 ``ACCESS_DESTROY_STACKS``) with the grant's persistent arguments plus the
 generic callback_delete ones: parallel_ids names the one grant schedule. A
 host order has no destroy of its own, so this stack first runs the
@@ -13,7 +13,7 @@ no sealed row. A missing user is done, so every removal places the drop, a
 retry included. Then, exactly as callback_delete does,
 delete_resources_by_time removes the Terraform-backed role and the
 access_grant row, delete_schedules removes the schedules, and the final
-callback removes the project's SaaS traces.
+callback removes the run_definition's SaaS traces.
 
 With keep_database_user true (a removal whose drop cannot log on: the
 cluster, the host or the secret is gone) no drop order is placed: the

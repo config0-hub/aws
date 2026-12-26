@@ -24,10 +24,12 @@ def run(stackargs):
     work that succeeded with no review, or a score at or above threshold,
     closes the attempt succeeded with no person; otherwise it composes
     brief n+1 by rule from the review's findings or the failed check, or,
-    when interactive is yes, parks for the person. The last attempt's
-    failed work closes the attempt failed. Its finalize pass applies the
-    person's answer: accept, stop, or brief n+1 while another attempt
-    remains.
+    when interactive is yes, parks for the person. A failed build check
+    never asks: the next attempt starts by rule, and on the last attempt
+    the run fails. The last attempt's failed work closes the attempt
+    failed. Its finalize pass applies the person's answer: accept, stop,
+    or brief n+1 while another attempt remains. A person's text alone is
+    brief n+1 on the row then. attempt_with_review adds it to the task.
 
     threshold set means the composition reviews the work; unset, it does
     not. retries=1, one run: no answer by the park's expire_at settles the
@@ -36,8 +38,8 @@ def run(stackargs):
 
     Author warning: answer_wait_seconds, every submit order's
     phase2complete_timeout, every evaluation pass and the finalize passes
-    must fit inside the job's archive.timeout and the stack's run_timeout;
-    no clock is ever extended, and a longer value is the author's mistake.
+    must fit inside the run's run_timeout; no clock is ever extended, and a
+    longer value is the author's mistake.
     """
 
     stack = newStack(stackargs)
@@ -56,7 +58,9 @@ def run(stackargs):
                              types="int")
 
     # yes: below the threshold, or failed work with attempts left, parks
-    # for the person. A string: a bare YAML yes would arrive as a boolean.
+    # for the person. A failed build check never asks: the next attempt
+    # starts by rule, and on the last attempt the run fails.
+    # A string: a bare YAML yes would arrive as a boolean.
     stack.parse.add_optional(key="interactive",
                              default="no",
                              choices=["yes", "no"],
@@ -88,14 +92,9 @@ def run(stackargs):
     if stack.get_attr("threshold") is not None:
         overide_values["threshold"] = stack.threshold
 
-    stack.add_jiffy_cli(order_type="agent-ask::api",
-                        role="agent/ask",
-                        pargs="agent ask",
-                        overide_values=overide_values,
-                        retries=1,
-                        attempt_group_id=stack.attempt_group_id,
-                        attempt=stack.attempt,
-                        display=True,
-                        human_description=f"Decide attempt {stack.attempt}")
+    stack.add_agent_ask_order(arguments=overide_values,
+                              attempt_group_id=stack.attempt_group_id,
+                              attempt=stack.attempt,
+                              human_description=f"Decide attempt {stack.attempt}")
 
     return stack.get_results()

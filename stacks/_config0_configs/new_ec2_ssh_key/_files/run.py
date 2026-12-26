@@ -21,6 +21,7 @@ from config0_publisher.terraform import TFConstructor
 def run(stackargs):
     """Ask EC2 to generate the key pair and store the private key in SSM."""
     stack = newStack(stackargs)
+    stack.archive.run_timeout = 600
 
     stack.parse.add_optional(key="name")
     stack.parse.add_optional(key="key_name", tags="tfvar,db", types="str")

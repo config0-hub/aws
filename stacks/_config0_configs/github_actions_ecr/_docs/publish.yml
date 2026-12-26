@@ -1,0 +1,63 @@
+name: Scan and sign an ECR image
+"on":
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    env:
+      REPOSITORY: ${{ vars.ECR_REPOSITORY_URI }}
+      IMAGE: ${{ vars.ECR_REPOSITORY_URI }}:${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned scanners and signing tools
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: |
+          curl -fsSL --retry 2 https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz -o trivy.tgz
+          echo "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6  trivy.tgz" | sha256sum -c -
+          tar xzf trivy.tgz trivy
+          curl -fsSL --retry 2 https://github.com/sigstore/cosign/releases/download/v3.1.7/cosign-linux-amd64 -o cosign
+          echo "51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe  cosign" | sha256sum -c -
+          chmod +x cosign
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Build the local image
+        run: docker build -t "$IMAGE" .
+      - id: scan
+        working-directory: ${{ runner.temp }}
+        run: trivy image --image-src docker --scanners vuln --severity HIGH,CRITICAL --exit-code 1 "$IMAGE"
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.ECR_ROLE_ARN }}
+          aws-region: ${{ vars.ECR_REGION }}
+      - uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
+      - id: push
+        shell: bash
+        run: |
+          docker push "$IMAGE"
+          ref=$(docker image inspect "$IMAGE" | jq -er --arg repo "$REPOSITORY" '
+            [.[0].RepoDigests[] | select(startswith($repo + "@") and test("@sha256:[0-9a-f]{64}$"))]
+            | if length == 1 then .[0] else error("Expected one pushed digest") end')
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - id: sign
+        env:
+          REF: ${{ steps.push.outputs.ref }}
+        run: cosign sign --yes "$REF"
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          unset-current-credentials: true
+          role-to-assume: ${{ vars.ECR_VERIFY_ROLE_ARN }}
+          aws-region: ${{ vars.ECR_REGION }}
+      - uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
+      - id: verify
+        env:
+          REF: ${{ steps.push.outputs.ref }}
+        run: |
+          cosign verify --certificate-identity "https://github.com/$GITHUB_WORKFLOW_REF" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com "$REF"
+          echo "Verified $REF" >> "$GITHUB_STEP_SUMMARY"

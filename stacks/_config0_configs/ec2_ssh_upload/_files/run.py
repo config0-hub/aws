@@ -63,6 +63,7 @@ def _get_ssh_public_key(stack):
 def run(stackargs):
     """Import a public key from arguments, input variables or a resource record."""
     stack = newStack(stackargs)
+    stack.archive.run_timeout = 600
 
     stack.parse.add_optional(key="key_name",
                              tags="tfvar,db",

@@ -93,7 +93,16 @@ def check(mode: str, prepared: str) -> dict:
         run('Correct the post validator formatting', *formatter, '--write', 'post.mjs')
         run('Type the post validator with JSDoc', *types)
         return {'source': Path('post.mjs').read_text(), 'errors': errors}
+
+    files = sorted(p for p in Path().rglob('*') if p.suffix in ('.js', '.mjs', '.cjs') and p.is_file())
+    sources = [f"./{p}" for p in files]
     if mode == 'lint':
+        # A server without the check tools fails here, before the builder is paid.
+        # Their output stays out of stdout, which holds only this check's JSON.
+        for tool in (formatter[0], types[0]):
+            subprocess.run([tool, '--version'], check=True, stdout=subprocess.DEVNULL)
+        if sources:
+            run("Format the listed files with prettier --write", *formatter, '--check', *sources)
         for document in ('Zeeter.txt', 'BUILD.md'):
             lines = Path(document).read_text().splitlines()
             if not lines:
@@ -103,10 +112,8 @@ def check(mode: str, prepared: str) -> dict:
                     errors.append(f'{document}:{n}: check whitespace or unresolved merge markers.')
         return {'errors': errors[:8]}
 
-    files = sorted(p for p in Path().rglob('*') if p.suffix in ('.js', '.mjs', '.cjs') and p.is_file())
     if not files:
         return {'errors': ["Build the app in JavaScript. No JavaScript files found."]}
-    sources = [f"./{p}" for p in files]
     run("Format the listed files with prettier --write", *formatter, '--check', *sources)
     needs_format = bool(errors)
     for path in sources:
@@ -218,11 +225,13 @@ def _command() -> str:
     return '/opt/config0-agent-runner/venv/bin/python -I -c ' + shlex.quote(code)
 
 
-def _result(expected: str, command_id: str | None, report: dict) -> dict:
+def result(expected: str, command_id: str | None, report: dict, server_error: str = '') -> dict:
     head = report.get('head')
     errors = report.get('errors')
     if not expected or head != expected or errors is None:
         message = f"SSM did not verify work head {expected or None}. Tested head: {head}."
+        if server_error:
+            message += f"\nThe server said:\n{server_error}"
         return {'status': 'unverified', 'head': head, 'summary': message, 'first_error': message, 'log_ref': command_id}
     return {'status': 'failed' if errors else 'passed', 'head': head, 'log_ref': command_id,
             **({'existing_test_diff': report['existing_test_diff']} if 'existing_test_diff' in report else {}),
@@ -235,7 +244,7 @@ def _run_check() -> dict:
 
     head = env.get('AI_HEAD')
     if 'AI_HEAD' in env and not head:
-        return _result(head, None, {})
+        return result(head, None, {})
     ssm = boto3.client('ssm', region_name=env['AWS_DEFAULT_REGION'],
                        aws_access_key_id=env['CONFIG0_TARGET_AWS_ACCESS_KEY_ID'],
                        aws_secret_access_key=env['CONFIG0_TARGET_AWS_SECRET_ACCESS_KEY'],
@@ -252,11 +261,14 @@ def _run_check() -> dict:
             report = json.loads(output)
             if 'AI_HEAD' not in env:
                 return report
-            return _result(head, command_id, report)
+            return result(head, command_id, report)
         if rows and rows[0]['Status'] in ('Cancelled', 'Failed', 'TimedOut'):
-            break
+            # The last lines of the command's error, such as Git's refusal of the branch.
+            failed = ssm.get_command_invocation(CommandId=command_id, InstanceId=instance)
+            lines = failed['StandardErrorContent'].strip().splitlines()[-20:]
+            return result(head, command_id, {}, '\n'.join(lines))
         time.sleep(3)
-    return _result(head, command_id, {})
+    return result(head, command_id, {})
 
 
 if __name__ == '__main__':
@@ -268,8 +280,13 @@ if __name__ == '__main__':
     except ClientError as error:
         if 'AI_HEAD' not in env:
             raise
-        value = _result(env['AI_HEAD'], None, {})
+        value = result(env['AI_HEAD'], None, {})
         value['first_error'] = error.response['Error']['Code']
     if 'AI_HEAD' not in env and not value.get('head'):
         raise ValueError(f"Server could not run {env['AI_MODE']}: {value['summary']}")
+    # The run page shows this output as the order's log.
+    if 'AI_HEAD' in env:
+        print(f"{value['status']}: {value['summary']}")
+    else:
+        print('\n'.join(value.get('errors', [])) or f"{env['AI_MODE']} found no errors")
     write_entry(env['RUN_ID'], json.loads(env['AI_CHECK_PATH']), value, env=env)

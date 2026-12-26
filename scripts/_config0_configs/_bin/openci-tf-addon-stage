@@ -15,7 +15,7 @@ installer in the engine's CodeBuild through the openci-tf-addon-tofu execgroup
 Every thing a stage creates is recorded as ONE resource row of a specific
 resource_type, stamped with the add-on identity ``addon_id`` (the parent
 ``addon`` record's _id, md5("addon:openci_tf")) plus the install run's
-project_id / schedule_id / run_id (user rule 2026-09-06: cleanup by identity
+run_definition_id / schedule_id / run_id (user rule 2026-09-06: cleanup by identity
 query). Removal never reads a saved field list to decide WHAT to delete: each
 destroy stage QUERIES the rows of its resource_type by addon_id and deletes the
 row once its thing is torn down - by this stage's own API call, or by the
@@ -297,7 +297,7 @@ class _OpenciTfAddonStage(ResourceCmdHelper):
     def _put_row(self, resource_type, key, name, **fields):
         """Write one typed add-on resource row (idempotent QHost upsert).
 
-        Stamped with addon_id and the run identity (project_id / schedule_id /
+        Stamped with addon_id and the run identity (run_definition_id / schedule_id /
         run_id from the worker-exported run environment - the QHost run-context
         write guard rejects a run write without them).
 
@@ -558,8 +558,8 @@ class _OpenciTfAddonStage(ResourceCmdHelper):
         # no region, _id = md5("addon:openci_tf"). The engine runs on
         # config0_publisher only, so the recipe is applied here directly.
         #
-        # Project-dispatch identity contract (saas-api
-        # projectlib/gitops.py ADDON_IDENTITY_FIELDS, tested against the shared
+        # run-definition-dispatch identity contract (saas-api
+        # run_definition_lib/gitops.py ADDON_IDENTITY_FIELDS, tested against the shared
         # openci-tf-addon-record-seam.vectors.json): `owner` is the GitHub
         # owner, `repo` is the BARE repo path segment (both are verbatim
         # decision-26 state-key segments), `account_alias` is the tenant hub
@@ -609,13 +609,20 @@ class _OpenciTfAddonStage(ResourceCmdHelper):
     # -- stages: destroy ---------------------------------------------------
 
     def destroy_token(self):
-        """Delete every ssm_parameter row's parameter - the LAST destroy stage
+        """Delete each ssm_parameter row's parameter; a previous repository's
+        clone token stays in SSM and only its row goes. The LAST destroy stage
         (the clone token is one of them; every earlier stage may read it)."""
         rows = self._rows("ssm_parameter")
         if not rows:
             print("no ssm_parameter rows - nothing to delete")
         for data in rows:
-            self._ssm_delete(data["parameter_name"])
+            # A previous repository's clone token stays in the user's SSM, as
+            # the Change repository warning says; only Config0's row goes.
+            if (data.get("purpose") == "clone_token"
+                    and data["parameter_name"] != os.environ["CLONE_TOKEN_SSM_PATH"]):
+                print(f"left previous repository token {data['parameter_name']} in SSM")
+            else:
+                self._ssm_delete(data["parameter_name"])
             self._delete_row(data)
         print("SSM parameters deleted")
 
@@ -637,19 +644,19 @@ class _OpenciTfAddonStage(ResourceCmdHelper):
         # The day-one code PR is recorded on the repo's pipeline row; the dedicated
         # mutation PRs are recorded on pipeline_run rows. Enumerate the latter by
         # this install's TRIGGER_ID - stamped on every pipeline_run row by the
-        # saas-api dispatcher (build_pipeline_run_values) - NOT by a project_id
+        # saas-api dispatcher (build_pipeline_run_values) - NOT by a run_definition_id
         # derived from surviving pipeline rows: that derivation missed every
-        # mutation PR when the project was removed before the add-on and no
+        # mutation PR when the run_definition was removed before the add-on and no
         # pipeline row remained (defect 44).
         #
         # This covers the add-on-first ordering, where the pipeline and
-        # pipeline_run rows are still present. In the project-first ordering both
-        # carriers are already gone by the time this stage runs: `config0 project
+        # pipeline_run rows are still present. In the run-definition-first ordering both
+        # carriers are already gone by the time this stage runs: `config0 run_definition
         # delete` deletes the pipeline row, and run_complete's completed-destroy
-        # sweep deletes EVERY resource row with data.project_id = the project,
+        # sweep deletes EVERY resource row with data.run_definition_id = the run_definition,
         # pipeline_run rows included (config0-qhost routes/schedules/crud.py,
-        # DELETE ... WHERE data->>'project_id' = %s). That ordering closes these
-        # PRs at the config0_cli layer instead (handlers/project.py
+        # DELETE ... WHERE data->>'run_definition_id' = %s). That ordering closes these
+        # PRs at the config0_cli layer instead (handlers/run_definition.py
         # _close_gitops_prs), while the add-on's clone token still exists.
         trigger_id = os.environ["TRIGGER_ID"]
         pipelines = [
@@ -742,13 +749,25 @@ class _OpenciTfAddonStage(ResourceCmdHelper):
         return matches
 
     def destroy_register(self):
-        """github_webhook rows: close the recorded PRs, delete each webhook;
+        """github_webhook rows of the current repository: close the recorded PRs,
+        delete each webhook; a previous repository's rows: delete the row only;
         settings_item rows: delete each item. Rows go once their thing is gone."""
         webhooks = self._rows("github_webhook")
         settings = self._rows("settings_item")
         if not webhooks and not settings:
             print("no github_webhook or settings_item rows - registration already removed")
             return
+
+        # Change repository keeps the previous repository's rows. Config0 does
+        # not clean up a previous repository for the user: no GitHub call and
+        # no token on it; only its rows go (decision
+        # 2026-12-23-config0-prevents-or-warns-it-does-not-clean-up-for-the-user).
+        repo = os.environ["GITOPS_REPO"]
+        previous = [data for data in webhooks if data["github_repo"] != repo]
+        webhooks = [data for data in webhooks if data["github_repo"] == repo]
+        for data in previous:
+            print(f"left GitHub on previous repository {data['github_repo']} untouched")
+            self._delete_row(data)
 
         if webhooks:
             token = self._ssm_optional(os.environ["CLONE_TOKEN_SSM_PATH"], decrypt=True)
@@ -760,10 +779,8 @@ class _OpenciTfAddonStage(ResourceCmdHelper):
             # PRs must close while the token still exists. This includes the
             # day-one code PRs on pipeline rows and dedicated mutation PRs on
             # pipeline_run rows.
-            for repo in sorted({data["github_repo"] for data in webhooks}):
-                self._close_pipeline_prs(repo, token, self._pipeline_pr_numbers(repo))
+            self._close_pipeline_prs(repo, token, self._pipeline_pr_numbers(repo))
             for data in webhooks:
-                repo = data["github_repo"]
                 hook_id = data.get("hook_id")
                 if hook_id:
                     self._delete_webhook(repo, hook_id, token)

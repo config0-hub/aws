@@ -272,7 +272,15 @@ def _create(stage, source):
 
 
 def _state_addresses(source, root):
-    """The managed resource addresses in one root's state (empty when none)."""
+    """The managed resource addresses in one root's state (empty when none).
+    A state that was never written, after a failed install, makes `state list`
+    exit 1; `state pull` prints it with no resources, so read that first."""
+    pulled = subprocess.run(
+        ["tofu", f"-chdir={root}", "state", "pull", "-no-color"],
+        cwd=source, check=True, capture_output=True, text=True,
+    ).stdout
+    if not pulled.strip() or not json.loads(pulled).get("resources"):
+        return []
     completed = subprocess.run(
         ["tofu", f"-chdir={root}", "state", "list", "-no-color"],
         cwd=source, check=True, capture_output=True, text=True,

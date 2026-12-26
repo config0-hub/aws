@@ -63,7 +63,7 @@ class Main(newSchedStack):
         self.parse.add_required(key="owner_id", types="str")
         # The tenant hub account's alias — one path segment of the decision-26
         # state key; the record stage promotes it onto the addon record
-        # (the project-dispatch identity contract, projectlib/gitops.py).
+        # (the run-definition-dispatch identity contract, run_definition_lib/gitops.py).
         self.parse.add_required(key="account_alias", types="str")
         # The tenant executor role ARNs (config0-executor-local +
         # config0-executor-remote, comma-separated) that openci-tf's
@@ -78,10 +78,10 @@ class Main(newSchedStack):
         self.parse.add_optional(key="engine_name", default="config0-xe", types="str")
         self.parse.add_optional(key="remote_stateful_bucket", default=None, types="str")
 
-        # NOT "project_name": Stack.__init__ sets a real ``project_name``
+        # NOT "run_definition_name": Stack.__init__ sets a real ``run_definition_name``
         # instance attribute (= cluster, "" on addon runs) that shadows any
         # parsed key of that name (__getattr__ never fires), so a stack-declared
-        # project_name silently reads "" - the attempt-13 register failure.
+        # run_definition_name silently reads "" - the attempt-13 register failure.
         self.parse.add_optional(key="openci_tf_project", default="openci-tf", types="str")
         self.parse.add_optional(key="install_name", default="main", types="str")
         self.parse.add_optional(key="aws_default_region", default="ap-northeast-1", types="str")
@@ -166,7 +166,7 @@ class Main(newSchedStack):
         ``_id = md5("addon_resource:" + addon_id + ":" + resource_type + ":" +
         key)`` - byte-identical to config0_cli.gitops.records
         addon_resource_record_id and the openci-tf-addon-stage script (pinned
-        by pkg-config0-cli:parity). record_resource stamps project_id /
+        by pkg-config0-cli:parity). record_resource stamps run_definition_id /
         schedule_id / run_id from the stack context.
         """
         import hashlib
@@ -539,7 +539,7 @@ class Main(newSchedStack):
         # record -> notify_success; every stage fails into notify_failure.
         sched = self.new_schedule()
         sched.job = "ecr"
-        sched.archive.timeout = 1800
+        sched.archive.run_timeout = 360
         sched.archive.timewait = 120
         sched.human_description = "openci-tf addon: ECR repository"
         sched.on_success = ["image_copy"]
@@ -548,7 +548,7 @@ class Main(newSchedStack):
 
         sched = self.new_schedule()
         sched.job = "image_copy"
-        sched.archive.timeout = 1800
+        sched.archive.run_timeout = 480
         sched.archive.timewait = 120
         sched.human_description = "openci-tf addon: image copy GHCR -> ECR"
         sched.on_success = ["deploy"]
@@ -557,7 +557,7 @@ class Main(newSchedStack):
 
         sched = self.new_schedule()
         sched.job = "deploy"
-        sched.archive.timeout = 4800
+        sched.archive.run_timeout = 1080
         sched.archive.timewait = 120
         sched.human_description = "openci-tf addon: foundation + deploy apply"
         sched.on_success = ["token"]
@@ -566,7 +566,7 @@ class Main(newSchedStack):
 
         sched = self.new_schedule()
         sched.job = "token"
-        sched.archive.timeout = 900
+        sched.archive.run_timeout = 300
         sched.archive.timewait = 30
         sched.human_description = "openci-tf addon: clone token to SSM"
         sched.on_success = ["register"]
@@ -575,7 +575,7 @@ class Main(newSchedStack):
 
         sched = self.new_schedule()
         sched.job = "register"
-        sched.archive.timeout = 1200
+        sched.archive.run_timeout = 300
         sched.archive.timewait = 30
         sched.human_description = "openci-tf addon: repository registration"
         sched.on_success = ["record"]
@@ -584,7 +584,7 @@ class Main(newSchedStack):
 
         sched = self.new_schedule()
         sched.job = "record"
-        sched.archive.timeout = 900
+        sched.archive.run_timeout = 900
         sched.archive.timewait = 30
         sched.human_description = "openci-tf addon: resource record"
         sched.on_success = ["notify_success"]
@@ -593,7 +593,7 @@ class Main(newSchedStack):
 
         sched = self.new_schedule()
         sched.job = "notify_success"
-        sched.archive.timeout = 600
+        sched.archive.run_timeout = 300
         sched.archive.timewait = 30
         sched.human_description = "openci-tf addon: success notifier"
         sched.on_failure = ["notify_failure"]
@@ -601,7 +601,7 @@ class Main(newSchedStack):
 
         sched = self.new_schedule()
         sched.job = "notify_failure"
-        sched.archive.timeout = 600
+        sched.archive.run_timeout = 300
         sched.archive.timewait = 30
         sched.human_description = "openci-tf addon: failure notifier"
         self.add_schedule()

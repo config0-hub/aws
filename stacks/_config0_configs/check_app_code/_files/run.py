@@ -27,15 +27,11 @@ def run(stackargs):
     server = stack.get_resource(resource_type="server", hostname=stack.hostname,
                                 must_be_one=True, overlay_tfstate=False)[0]
     change = item["work"].get("diff_range") or {}
-    locked = stack.get_locked_asset(shelloutconfig=stack.checker.asset)
-    if not locked:
-        raise ValueError(f"No lock for {stack.checker.asset}")
     env = {"AI_CHECK_PATH": json.dumps(["checks", stack.task_name, stack.attempt, stack.check_name]),
            "AI_MODE": stack.check_mode, "AI_INSTANCE": server["instance_id"], "AI_HEAD": change.get("head") or "",
            "AI_SET_NAME": stack.repository_credential_set_name, "AI_REPOSITORY": stack.repository_url,
            "AI_BRANCH": group["attempt_branch"]}
-    stack.add_jiffy_cli(order_type="external-shellout::proxy", role="resource/cli/shellout", pargs="execute command",
-                        overide_values={"shelloutconfig": locked, "env_vars": env}, timeout=600, retries=1,
-                        attempt_group_id=stack.attempt_group_id, attempt=stack.attempt, display=True,
-                        human_description=f"Check the app on {stack.hostname} for attempt {stack.attempt}")
+    stack.checker.run(env_vars=env, timeout=600, retries=1,
+                      attempt_group_id=stack.attempt_group_id, attempt=stack.attempt, display=True,
+                      human_description=f"Check the app on {stack.hostname} for attempt {stack.attempt}")
     return stack.get_results()

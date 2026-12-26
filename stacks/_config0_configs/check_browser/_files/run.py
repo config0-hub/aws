@@ -96,9 +96,6 @@ def run(stackargs):
     if entry.get("outcome") == "failed":
         return stack.get_results()
     head = (entry["work"].get("diff_range") or {}).get("head")
-    locked = stack.get_locked_asset(shelloutconfig=stack.checker.asset)
-    if not locked:
-        raise ValueError(f"No lock entry for {stack.checker.asset}")
 
     name = f"{stack.task_name}-{stack.attempt}-test-{stack.check_name}"
     if head:
@@ -109,9 +106,8 @@ def run(stackargs):
         turns, budget = 120, 1.5
         limits = (f"You have {turns} turns and {budget} USD. Return before either limit.\n" if stack.tester_adapter == "claude"
                   else f"You have {budget} USD. Return before the spending limit.\n")
-        submit = stack.add_jiffy_cli(
-            order_type="agent-server-submit::api", role="agent/server/submit", pargs="agent server submit",
-            overide_values={
+        submit = stack.add_agent_submit_order(
+            arguments={
                 "call": "judge", "call_name": name, "task": limits + BROWSER_SETUP + task, "task_schema": SCHEMA,
                 "adapter": stack.tester_adapter, "model": stack.tester_model, "key_set_name": stack.tester_key_set_name,
                 "hostname": stack.hostname, "artifact_prefix": stack.artifact_prefix,
@@ -120,18 +116,17 @@ def run(stackargs):
                 "max_turns": turns, "max_budget_usd": budget, "phase2complete_timeout": 1800,
             },
             attempt_group_id=stack.attempt_group_id, attempt=stack.attempt,
-            timeout=900, retries=1, display=True, human_description=f'Submit "{name}", attempt {stack.attempt}',
+            human_description=f'Submit "{name}", attempt {stack.attempt}',
         )
         submit["must_succeed"] = False
         stack.unset_parallel()
 
-    stack.add_jiffy_cli(
-        order_type="external-shellout::proxy", role="resource/cli/shellout", pargs="execute command",
-        overide_values={"shelloutconfig": locked, "env_vars": {
+    stack.checker.run(
+        env_vars={
             "AI_CHECK_PATH": json.dumps(["checks", stack.task_name, stack.attempt, stack.check_name]),
             "AI_HEAD": head or "", "AI_TESTER": name, "AI_WORKFLOWS": json.dumps(steps),
             "AI_OBSERVATIONS": "yes" if stack.get_attr("scenarios") else "no",
-        }},
+        },
         attempt_group_id=stack.attempt_group_id, attempt=stack.attempt,
         timeout=300, retries=1, display=True, human_description=f'Score "{name}"',
     )

@@ -1,0 +1,5 @@
+desc: Draft pending live validation. Run GitHub Actions jobs on CodeBuild with an authorized GitHub App connection.
+author: Gary Leong <gary@config0.com>
+license: GPL-3.0
+categories: [aws, terraform]
+tags: [github, actions, codebuild]

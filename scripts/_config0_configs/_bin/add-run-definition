@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""Save the first dispatched run. Active is not a verdict on the run_definition."""
+
+import json
+from os import environ as env
+import time
+
+import httpx
+
+from config0_stack_runtime.run_store import write_entry
+
+
+if __name__ == "__main__":
+    request = json.loads(env["RUN_DEFINITION_REQUEST"])
+    run = env["RUN_ID"]
+    deadline = min(int(env["RUN_DEFINITION_DEADLINE"]), time.time() + 420)
+    while (remaining := deadline - time.time()) > 0:
+        try:
+            response = httpx.post(
+                f"{env['SAAS_CALLBACK_URL'].rstrip('/')}/api/v1/run-definitions/add",
+                headers={"Authorization": f"Bearer {env['SAAS_JWT_TOKEN']}"},
+                params={"run_id": run, "queue_id": env["QUEUE_ID"]}, json=request, timeout=min(310, remaining),
+            )
+        except httpx.TransportError as exc:
+            print(f"No Add Run Workflow reply for {request['run_definition_name']}. Retrying this order: {exc}")
+            time.sleep(max(0, min(15, deadline - time.time())))
+            continue
+        if response.status_code == 409 and response.json().get("detail") == "run_definition_order_start_unresolved":
+            time.sleep(max(0, min(15, deadline - time.time())))
+            continue
+        if response.is_error:
+            print(f"Config0 refused this order with {response.status_code}: {response.text}")
+        response.raise_for_status()
+        answer = response.json()
+        if answer["status"] != "active" or not answer["run_id"] or not answer["run_definition_id"]:
+            raise ValueError(f"No dispatched run for {request['run_definition_name']}")
+        result = {key: answer[key] for key in ("run_definition_id", "run_definition_name", "run_id", "status")}
+        write_entry(run, [*json.loads(env["RUN_DEFINITION_PATH"]), "add"], result, env=env)
+        break
+    else:
+        raise TimeoutError(f"No Add Run Workflow reply for {request['run_definition_name']}")

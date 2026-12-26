@@ -76,13 +76,19 @@ def main() -> None:
     if env.get("AI_PLAN"):
         if not report:
             raise ValueError("No matching planner report for this run and commit")
-        write_entry(run, ["plan", "zeeter"], report, env=env)
+        if env["AI_PLAN"] == "zeeter-contract":
+            if report["approved"] is not True:
+                raise ValueError(f"Evaluator rejected the plan: {report['reason']}")
+        else:
+            write_entry(run, ["plan", "zeeter"], report, env=env)
         return
     result = _score(env["AI_HEAD"], json.loads(env["AI_WORKFLOWS"]), call, report)
     if env.get("AI_OBSERVATIONS") == "yes" and result["status"] != "unverified":
         for row in report["workflows"]:
             if not row["step"]:
                 result["summary"] += f"\n{row['name']}: {row['observed']}"
+    # The run page shows this output as the order's log.
+    print(f"{result['status']}: {result['summary']}")
     write_entry(run, json.loads(env["AI_CHECK_PATH"]), result, env=env)
 
 

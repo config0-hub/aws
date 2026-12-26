@@ -1,0 +1,5 @@
+desc: Draft pending live validation. Create the GitHub Actions OIDC provider once for an AWS account.
+author: Gary Leong <gary@config0.com>
+license: GPL-3.0
+categories: [aws, terraform]
+tags: [iam, oidc, github]

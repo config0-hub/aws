@@ -25,7 +25,7 @@ TASK_ARGUMENTS = (
     "task_schema", "acceptance_schema", "adapter", "model", "key_set_name",
     "repository_url", "branch", "repository_credential_set_name",
     "max_turns", "max_budget_usd", "artifact_prefix", "phase2complete_timeout",
-    "review_adapter", "review_model", "review_key_set_name", "review_task_schema",
+    "review_adapter", "review_model", "review_key_set_name", "review_task_schema", "review_max_budget_usd",
     "threshold", "interactive", "answer_wait_seconds",
     "checks", "judges", "final_judge_task",
 )
@@ -92,8 +92,16 @@ def _check_calls(stack):
     if not isinstance(task_schema, dict):
         raise ValueError("task_schema must be a JSON object, a JSON Schema")
     validator_for(task_schema).check_schema(task_schema)
+    if stack.get_attr("acceptance_schema"):
+        acceptance = json.loads(stack.acceptance_schema)
+        if not isinstance(acceptance, (dict, bool)):
+            raise ValueError("acceptance_schema must be a JSON Schema")
+        validator_for(acceptance).check_schema(acceptance)
     calls = [(stack.adapter, stack.key_set_name)]
     if stack.get_attr("review_key_set_name"):
+        budget = stack.get_attr("review_max_budget_usd")
+        if budget is not None and budget <= 0:
+            raise ValueError("review_max_budget_usd must be above 0")
         calls.append((stack.review_adapter, stack.review_key_set_name))
         if stack.get_attr("review_task_schema"):
             review_schema = json.loads(stack.review_task_schema)
@@ -147,13 +155,14 @@ def run(stackargs):
     the work's and the review's phase2complete_timeout, two evaluation
     passes of at most 600 s, answer_wait_seconds when interactive is yes,
     and the ask order's two passes; max_attempts times that, plus the server,
-    the next order and the removal, must fit inside the job's
-    archive.timeout (spec: schedule: in config0.yaml; 4800 s by default)
-    and run_timeout (at most 86400 s). No clock is ever extended; a longer
-    value is the author's mistake.
+    the next order and the removal, must fit inside the run's run_timeout
+    (at most 86400 s). No clock is ever extended; a longer value is the
+    author's mistake.
     """
 
     stack = newStack(stackargs)
+    # The cap: the 8 h answer wait alone exceeds a smaller number.
+    stack.archive.run_timeout = 86400
 
     # The server: where it runs and what it may write.
     stack.parse.add_required(key="subnet_id",
@@ -238,6 +247,10 @@ def run(stackargs):
     stack.parse.add_optional(key="review_model",
                              types="str")
 
+    # A separate per-call cap for the judges, including the final judge.
+    stack.parse.add_optional(key="review_max_budget_usd",
+                             types="float")
+
     stack.parse.add_optional(key="review_key_set_name",
                              types="str")
 
@@ -251,7 +264,9 @@ def run(stackargs):
                              types="int")
 
     # yes: an attempt below the threshold, or failed with attempts left,
-    # waits for a person's answer. A string: a bare YAML yes is a boolean.
+    # waits for a person's answer. A failed build check never asks: the next
+    # attempt starts by rule, and on the last attempt the run fails.
+    # A string: a bare YAML yes is a boolean.
     stack.parse.add_optional(key="interactive",
                              default="no",
                              choices=["yes", "no"],
@@ -275,12 +290,6 @@ def run(stackargs):
     # The final judge's prompt, required with judges; it sets the pass rules.
     stack.parse.add_optional(key="final_judge_task",
                              types="str")
-
-    # The run clock of an ai project that runs this stack, at most 86400 s.
-    # The default is the cap: the 8 h answer wait alone exceeds a smaller one.
-    stack.parse.add_optional(key="run_timeout",
-                             default=86400,
-                             types="int")
 
     stack.add_substack("config0-hub:::aws::agent_server")
     stack.add_substack("config0-hub:::aws::ai_task")
@@ -330,6 +339,16 @@ def run(stackargs):
     task_arguments = {key: stack.get_attr(key) for key in TASK_ARGUMENTS
                       if stack.get_attr(key) is not None}
     task_arguments["hostname"] = hostname
+    # A check on this run's server needs its hostname and artifact prefix,
+    # which the author cannot know before the run. An author's own value wins.
+    if stack.get_attr("checks"):
+        checks = json.loads(stack.checks)
+        for check in checks if isinstance(checks, list) else ():
+            if isinstance(check, dict) and isinstance(check.get("arguments", {}), dict):
+                check["arguments"] = {"hostname": hostname,
+                                      "artifact_prefix": stack.artifact_prefix,
+                                      **check.get("arguments", {})}
+        task_arguments["checks"] = json.dumps(checks)
 
     stack.ai_task.insert(display=True,
                          arguments=task_arguments,

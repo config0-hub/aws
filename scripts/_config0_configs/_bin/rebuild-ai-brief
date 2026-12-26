@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+"""Give the plain reviewer the original task and every text a person added. The ask order left the last text alone."""
+
+from os import environ as env
+
+from config0_qhost_client import QHostClient
+from config0_stack_runtime.run_store import read_entry
+
+if __name__ == "__main__":
+    name, attempt = env["AI_TASK"], int(env["AI_ATTEMPT"])
+    client = QHostClient.from_run_token(env["QHOST_URL"], env["QHOST_JWT_TOKEN"])
+    row = client.get_resource(client.owner_id, env["AI_GROUP"])
+    group = row["data"]
+    state = (group["run_id"], group["name"], group["attempt"], group["status"])
+    if state != (env["RUN_ID"], name, attempt, "in_progress"):
+        raise ValueError(f"{name} attempt {attempt} is not in progress in this run")
+    parts = [read_entry(env["RUN_ID"], ["work_task", name], env=env)]
+    for item in sorted(group["attempts"], key=lambda entry: entry["attempt"]):
+        answer = item.get("answer") or {}
+        if answer.get("kind") == "brief":
+            parts.append(f"A person added after attempt {item['attempt']}: {answer['text']}")
+    brief = "\n\n".join(parts)
+    group.update(brief=brief, brief_ref=None)
+    written = client.compare_and_set_resource(
+        client.owner_id, {"_id": row["_id"], "resource_type": row["resource_type"], "data": group},
+        expected_updated_at=row["updated_at"], actor_owner_id=None)
+    if not written or (written["data"]["attempt"], written["data"]["brief"]) != (attempt, brief):
+        raise RuntimeError(f"Attempt group {row['_id']} moved while adding the person's text to the task")

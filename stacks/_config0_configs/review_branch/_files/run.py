@@ -5,6 +5,7 @@ import json
 
 def run(stackargs):
     stack = newStack(stackargs)
+    stack.archive.run_timeout = 72000
     stack.parse.add_required(key="task", types="str")
     stack.parse.add_optional(key="builder_instructions", types="str", tags="build")
     stack.parse.add_required(key="build_command", types="str", tags="build")
@@ -12,9 +13,6 @@ def run(stackargs):
     stack.parse.add_required(key="adapter", types="str", choices=["claude", "pi"], tags="models")
     stack.parse.add_required(key="model", types="str", tags="models")
     stack.parse.add_required(key="key_set_name", types="str", tags="models")
-    stack.parse.add_required(key="review_adapter", types="str", choices=["claude", "pi"], tags="models")
-    stack.parse.add_required(key="review_model", types="str", tags="models")
-    stack.parse.add_required(key="review_key_set_name", types="str", tags="models")
     stack.parse.add_required(key="tester_adapter", types="str", choices=["claude", "pi"], tags="build")
     stack.parse.add_required(key="tester_model", types="str", tags="build")
     stack.parse.add_required(key="tester_key_set_name", types="str", tags="build")
@@ -23,7 +21,6 @@ def run(stackargs):
     stack.parse.add_required(key="repository_url", types="str")
     stack.parse.add_required(key="repository_credential_set_name", types="str")
     stack.parse.add_required(key="branch", types="str")
-    stack.parse.add_required(key="run_timeout", types="int")
     stack.add_script("config0-hub:::aws::ai-code-check", "checker")
     stack.add_substack("config0-hub:::aws::checked_build")
     stack.init_variables()
@@ -39,7 +36,9 @@ def run(stackargs):
     stack.checked_build.insert(display=True, arguments={
         "hostname": stack.hostname, "artifact_prefix": stack.artifact_prefix, "branch": stack.branch,
         "repository_url": stack.repository_url, "repository_credential_set_name": stack.repository_credential_set_name,
-        **stack.get_tagged_vars(tag="models"), "task": stack.task, "check_mode": "repair",
+        **stack.get_tagged_vars(tag="models"), "task": stack.task + "\nRun the formatter and "
+        "local tests before pushing. On repair, apply the reported formatting command to this checkout, "
+        "then fix remaining failures and rerun their tests.", "check_mode": "repair",
         **stack.get_tagged_vars(tag="build"),
     }, human_description="Run tests at most twice, then ask before opening a draft")
     return stack.get_results()

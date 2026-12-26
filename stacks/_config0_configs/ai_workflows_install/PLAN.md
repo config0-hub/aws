@@ -8,7 +8,7 @@ The design names this stack only "the AI workflows add-on's install stack";
 
 ## Placement
 
-saas-api places it as the AI workflows add-on's internal project, one run per install
+saas-api places it as the AI workflows add-on's internal run_definition, one run per install
 (the add-on path `dispatch_addon_stack` already uses). Before any write, saas-api refuses
 with 409 unless an input variable set named `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`
 or `OPENAI_API_KEY` exists for the hub account. The stack reads no secret.

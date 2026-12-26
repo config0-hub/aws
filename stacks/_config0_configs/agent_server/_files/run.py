@@ -45,7 +45,7 @@ class Main(newSchedStack):
     `notify_success` copies the device's Tailscale fields onto the server row
     and records the server's addon record only when the add-on route set the
     identity; `notify_failure` reports a failed run through
-    `config0 gitops notify`. Delete a server is the add-on project's
+    `config0 gitops notify`. Delete a server is the add-on run_definition's
     `callback_delete` destroy, which never walks this stack's jobs, so no job
     has an `on_delete` edge.
     """
@@ -498,7 +498,7 @@ class Main(newSchedStack):
     def schedule(self):
         sched = self.new_schedule()
         sched.job = "server"
-        sched.archive.timeout = 1800
+        sched.archive.run_timeout = 1800
         sched.archive.timewait = 120
         sched.human_description = "Create the agent server and its queue"
         sched.on_success = ["notify_success"]
@@ -507,7 +507,7 @@ class Main(newSchedStack):
 
         sched = self.new_schedule()
         sched.job = "notify_success"
-        sched.archive.timeout = 600
+        sched.archive.run_timeout = 300
         sched.archive.timewait = 30
         sched.human_description = "AI workflows server success notifier"
         sched.on_failure = ["notify_failure"]
@@ -515,7 +515,7 @@ class Main(newSchedStack):
 
         sched = self.new_schedule()
         sched.job = "notify_failure"
-        sched.archive.timeout = 600
+        sched.archive.run_timeout = 300
         sched.archive.timewait = 30
         sched.human_description = "AI workflows server failure notifier"
         self.add_schedule()

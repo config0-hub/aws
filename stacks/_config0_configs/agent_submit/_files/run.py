@@ -70,16 +70,16 @@ def run(stackargs):
     phase2complete_timeout, writes the brief and sends one message to the
     server's queue. The finalize pass records one agent_result row named
     call_name, carrying run_id and the labels. The row is global: a later
-    order, a later project or a later run reads it with a selector::: whose
+    order, a later run_definition or a later run reads it with a selector::: whose
     match sets filter.resource_type agent_result and the labels or keys.name
     the call name, and adds run_id when it must be this run's row.
 
-    Author warning: the job's archive.timeout, phase2complete_timeout and
-    every later order must fit inside run_timeout; a longer value is the
-    author's mistake.
+    Author warning: phase2complete_timeout and every later order must fit
+    inside the run's run_timeout; a longer value is the author's mistake.
     """
 
     stack = newStack(stackargs)
+    stack.archive.run_timeout = 7200
 
     # The row's name: once per run. A second submit order with the same call
     # name in one run fails at its finalize pass.
@@ -156,11 +156,6 @@ def run(stackargs):
                              default=3600,
                              types="int")
 
-    # The run clock of an ai project that runs this stack (at most 86400 s).
-    stack.parse.add_optional(key="run_timeout",
-                             default=7200,
-                             types="int")
-
     stack.init_variables()
 
     named = [key for key in ("hostname", "server_labels", "server_id") if stack.get_attr(key)]
@@ -185,13 +180,7 @@ def run(stackargs):
             raise ValueError("labels must be a JSON object of label names to values")
         overide_values["labels"] = labels
 
-    stack.add_jiffy_cli(order_type="agent-server-submit::api",
-                        role="agent/server/submit",
-                        pargs="agent server submit",
-                        overide_values=overide_values,
-                        timeout=900,
-                        retries=1,
-                        display=True,
-                        human_description=f'Submit "{stack.call_name}" to an agent server')
+    stack.add_agent_submit_order(arguments=overide_values,
+                                 human_description=f'Submit "{stack.call_name}" to an agent server')
 
     return stack.get_results()

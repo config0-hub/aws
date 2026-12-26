@@ -215,10 +215,9 @@ def run(stackargs):
                              types="str")
 
     stack.parse.add_optional(key="privileged_mode",
-                             choices=["true", "false"],
-                             default='true',
+                             default=True,
                              tags="tfvar",
-                             types="str")
+                             types="bool")
 
     stack.parse.add_optional(key="codebuild_env_vars_hash",
                              tags="tfvar",

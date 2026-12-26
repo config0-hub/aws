@@ -112,11 +112,11 @@ def run(stackargs):
 
     Author warning: max_attempts times (phase2complete_timeout plus one
     evaluation pass of at most 600 s), the server and the removal must fit
-    the job's archive.timeout (spec: schedule: in config0.yaml; 4800 s by
-    default), and all of it inside run_timeout.
+    inside the run's run_timeout.
     """
 
     stack = newStack(stackargs)
+    stack.archive.run_timeout = 7200
 
     # The server: where it runs and what it may write.
     stack.parse.add_required(key="subnet_id",
@@ -181,13 +181,9 @@ def run(stackargs):
                              types="str")
 
     # P per attempt, short enough by default that three attempts, the
-    # server and its removal fit the default 4800 s job.
+    # server and its removal fit this stack's run_timeout.
     stack.parse.add_optional(key="phase2complete_timeout",
                              default=1200,
-                             types="int")
-
-    stack.parse.add_optional(key="run_timeout",
-                             default=7200,
                              types="int")
 
     stack.add_substack("config0-hub:::aws::agent_server")

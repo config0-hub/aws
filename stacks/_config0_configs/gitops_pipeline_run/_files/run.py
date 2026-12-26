@@ -38,7 +38,7 @@ class Main(newSchedStack):
         notify_success / notify_failure
                          one typed run_result row through `config0 gitops
                          notify` (plan "Status producer"), key
-                         `pipeline_run:<project_id>:<request_id>`; the work
+                         `pipeline_run:<run_definition_id>:<request_id>`; the work
                          job fails into notify_failure through on_failure.
 
     The user's PAT never rides this stack: the CLI verb reads it from the SSM
@@ -48,13 +48,13 @@ class Main(newSchedStack):
     def __init__(self, stackargs):
         newSchedStack.__init__(self, stackargs)
 
-        # The SOURCE project's identity — saas-api resolves it at dispatch and
+        # The SOURCE run_definition's identity — saas-api resolves it at dispatch and
         # writes the pipeline_run record before placing this order.
-        # Not "project_id" / "project_name": both are Stack built-ins bound to
-        # the DISPATCH project (the internal project this stack runs under)
+        # Not "run_definition_id" / "run_definition_name": both are Stack built-ins bound to
+        # the DISPATCH run_definition (the internal run_definition this stack runs under)
         # and the runtime refuses declared keys that shadow one (defect 34).
-        self.parse.add_required(key="gitops_project_id", types="str")
-        self.parse.add_required(key="gitops_project_name", types="str")
+        self.parse.add_required(key="gitops_run_definition_id", types="str")
+        self.parse.add_required(key="gitops_run_definition_name", types="str")
         self.parse.add_required(key="owner_id", types="str")
         self.parse.add_required(key="action", types="str",
                                 choices=["plan", "drift", "report",
@@ -74,11 +74,11 @@ class Main(newSchedStack):
 
         # The pipeline_run record's deterministic id — the same recipe the
         # config0_cli record builder applies
-        # (md5("pipeline_run:" + project_id + ":" + request_id)).
+        # (md5("pipeline_run:" + run_definition_id + ":" + request_id)).
         self.stack.set_variable(
             "run_resource_id",
             hashlib.md5(
-                f"pipeline_run:{self.stack.gitops_project_id}:{self.stack.request_id}"
+                f"pipeline_run:{self.stack.gitops_run_definition_id}:{self.stack.request_id}"
                 .encode()).hexdigest())
 
     def _notify(self, status, error=None):
@@ -90,7 +90,7 @@ class Main(newSchedStack):
             f"workflow_id={self.stack.workflow_id}",
             f"owner={self.stack.owner_id}",
             "kind=run_result",
-            f"key=pipeline_run:{self.stack.gitops_project_id}:{self.stack.request_id}",
+            f"key=pipeline_run:{self.stack.gitops_run_definition_id}:{self.stack.request_id}",
             f"attempt_id={self.stack.attempt_id}",
             f"status={status}",
             f"resource_id={self.stack.run_resource_id}",
@@ -113,8 +113,8 @@ class Main(newSchedStack):
 
         parts = [
             "config0", "gitops", "pipeline-run",
-            f"project_id={self.stack.gitops_project_id}",
-            f"project_name={self.stack.gitops_project_name}",
+            f"run_definition_id={self.stack.gitops_run_definition_id}",
+            f"run_definition_name={self.stack.gitops_run_definition_name}",
             f"owner_id={self.stack.owner_id}",
             f"action={self.stack.action}",
             f"request_id={self.stack.request_id}",
@@ -156,7 +156,7 @@ class Main(newSchedStack):
         # orders settle inside this job's stage (they are its child orders).
         sched = self.new_schedule()
         sched.job = "pipeline_run"
-        sched.archive.timeout = 4800
+        sched.archive.run_timeout = 4800
         sched.archive.timewait = 30
         sched.human_description = "gitops pipeline run: dispatch and drive"
         sched.on_success = ["notify_success"]
@@ -165,7 +165,7 @@ class Main(newSchedStack):
 
         sched = self.new_schedule()
         sched.job = "notify_success"
-        sched.archive.timeout = 600
+        sched.archive.run_timeout = 300
         sched.archive.timewait = 30
         sched.human_description = "gitops pipeline run: success notifier"
         sched.on_failure = ["notify_failure"]
@@ -173,7 +173,7 @@ class Main(newSchedStack):
 
         sched = self.new_schedule()
         sched.job = "notify_failure"
-        sched.archive.timeout = 600
+        sched.archive.run_timeout = 300
         sched.archive.timewait = 30
         sched.human_description = "gitops pipeline run: failure notifier"
         self.add_schedule()

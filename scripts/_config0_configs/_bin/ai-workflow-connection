@@ -45,6 +45,134 @@ def _current_head(api: str, headers: dict) -> str:
     return ref.json()["object"]["sha"]
 
 
+def _accepted_diff(token: str):
+    from config0_qhost_client import QHostClient
+
+    client = QHostClient.from_run_token(env["QHOST_URL"], env["QHOST_JWT_TOKEN"])
+    row, = client.list_resources(client.owner_id, resource_type="attempt_group", name=env["AI_TASK"],
+                                 match={"run_id": env["RUN_ID"]})
+    group = row["data"]
+    entry = next(item for item in group["attempts"] if item["attempt"] == group["attempt"])
+    change = entry["work"]["diff_range"]
+    base, head = change["commit"], change["head"]
+    if head == base:
+        raise ValueError("The accepted attempt changed nothing")
+    _, api, headers = _github(token)
+    reply = requests.get(f"{api}/compare/main...{head}", headers=headers, timeout=30)
+    reply.raise_for_status()
+    diff = reply.json()
+    if diff["status"] != "ahead" or diff["base_commit"]["sha"] != base:
+        raise ValueError("The accepted attempt is no longer based on current main")
+    return client, api, headers, base, head, diff
+
+
+def _check_cloud_imports(client, api, headers, blobs, expected):
+    """Read the accepted Terraform JSON without running the proposed code."""
+    imports = set()
+    for sha in blobs:
+        reply = requests.get(f"{api}/git/blobs/{sha}", headers=headers, timeout=30)
+        reply.raise_for_status()
+        blob = reply.json()
+        if blob["encoding"] != "base64":
+            raise ValueError("Cannot read the proposed import file")
+        document = json.loads(b64decode(blob["content"]))
+        if set(document) != {"resource", "import"}:
+            raise ValueError("Cloud adoption needs only resource and import blocks")
+        addresses = {f"{kind}.{name}" for kind, names in document["resource"].items() for name in names}
+        for block in document["import"]:
+            address, identity = block["to"], block["id"]
+            if (set(block) != {"to", "id"} or address not in addresses or not isinstance(identity, str)
+                    or not identity or "${" in identity or "%{" in identity):
+                raise ValueError("Each import needs a declared resource address and a literal ID")
+            addresses.remove(address)
+            item = (address.split(".")[0], identity)
+            if item in imports:
+                raise ValueError("Cannot adopt the same resource twice")
+            imports.add(item)
+        if addresses:
+            raise ValueError("Every proposed resource needs an import")
+    if not imports or (expected and imports != set(map(tuple, expected))):
+        raise ValueError("The proposed imports do not match discovery")
+    for kind, identity in imports:
+        if kind == "aws_ecr_repository":
+            resource_type, key = "ecr_repo", "name"
+        elif kind == "aws_vpc":
+            resource_type, key = "vpc", "vpc_id"
+        else:
+            continue  # Other inventory types require the owner's state check.
+        rows = client.list_resources(client.owner_id, resource_type=resource_type, provider="aws",
+                                     match={"aws_account_id": env["TARGET_AWS_ACCOUNT"], key: identity},
+                                     overlay_tfstate=False)
+        if any(row["data"].get("source_method") == "terraform" or row["data"].get("install_unconfirmed")
+               for row in rows):
+            raise ValueError(f"Config0 already has a Terraform or unconfirmed install record for this {resource_type}")
+
+
+def check_import_paths(token: str) -> None:
+    """Check both complete trees so deleting a marker or renaming a file cannot hide an edit."""
+    client, api, headers, _, head, diff = _accepted_diff(token)
+    latest = diff["commits"][-1]
+    if latest["sha"] != head:
+        raise ValueError("The comparison does not include the accepted head")
+
+    def files(commit):
+        tree = commit["commit"]["tree"]["sha"]
+        reply = requests.get(f"{api}/git/trees/{tree}", params={"recursive": "1"}, headers=headers, timeout=30)
+        reply.raise_for_status()
+        result = reply.json()
+        if result["truncated"]:
+            raise ValueError("Cannot verify import paths from an incomplete GitHub tree")
+        return {entry["path"]: (entry["mode"], entry["sha"]) for entry in result["tree"] if entry["type"] != "tree"}
+
+    before, after = files(diff["base_commit"]), files(latest)
+    paths = before.keys() | after.keys()
+    marker = ".openci_tf/config.yaml"
+    roots = {path.removesuffix(marker) for path in paths if path == marker or path.endswith("/" + marker)}
+    pipelines = client.list_resources(client.owner_id, resource_type="pipeline",
+                                      match={"repo": api.split("/repos/")[1], "day_one_code_branch": "main",
+                                             "status": "active"})
+    roots.update(step["target"].rstrip("/") + "/" for row in pipelines for step in row["data"]["steps"]
+                 if step["kind"] == "terraform")
+    changed = {path for path in paths if before.get(path) != after.get(path)}
+    if any(path.startswith(tuple(roots)) for path in changed):
+        raise ValueError("Adoption cannot change a Config0 export")
+    target = json.loads(env["AI_TARGET"])
+    if target["kind"] == "adopt_cloud":
+        if any(path in before or not path.endswith(".tf.json") or after[path][0] != "100644" for path in changed):
+            raise ValueError("Cloud adoption must add regular Terraform JSON files only")
+        _check_cloud_imports(client, api, headers, [after[path][1] for path in changed], target["imports"])
+
+
+def check_ecr_trust(token: str) -> None:
+    """Check the exported single-line tfvars at both commits before opening a draft."""
+    _, api, headers, base, head, diff = _accepted_diff(token)
+    if len(diff["files"]) != 1 or diff["files"][0]["status"] != "modified":
+        raise ValueError("Expected one modified GitOps file")
+    path = diff["files"][0]["filename"]
+    if not re.fullmatch(r"([A-Za-z0-9_.-]+/){5}github-actions-ecr/[A-Za-z0-9_.-]+/terraform\.tfvars", path):
+        raise ValueError("Expected the exported github-actions-ecr terraform.tfvars")
+    target = json.loads(env["AI_TARGET"])
+
+    def unchanged_text(commit, subjects):
+        response = requests.get(f"{api}/contents/{path}", params={"ref": commit}, headers=headers, timeout=30)
+        response.raise_for_status()
+        file = response.json()
+        if file["type"] != "file" or file["encoding"] != "base64":
+            raise ValueError("Cannot read the exported terraform.tfvars")
+        text = b64decode(file["content"]).decode()
+        for key in ("ecr_repo", "role_name"):
+            values = re.findall(rf"^{key}[ \t]*=[ \t]*(.*)$", text, re.MULTILINE)
+            if values != [json.dumps(target[key])]:
+                raise ValueError(f"Expected the requested {key}")
+        matches = list(re.finditer(r"^github_subjects[ \t]*=[ \t]*(\[.*\])$", text, re.MULTILINE))
+        if len(matches) != 1 or json.loads(matches[0][1]) != subjects:
+            raise ValueError("Expected exactly the requested GitHub subjects")
+        return text[:matches[0].start(1)], text[matches[0].end(1):]
+
+    if unchanged_text(base, [target["A"]]) != unchanged_text(head, [target["A"], target["B"]]):
+        raise ValueError("Only the github_subjects list may change")
+
+
 def draft_pr(token: str) -> None:
     owner, api, headers = _github(token)
     branch, base, head = env["AI_BRANCH"], env["AI_BASE"], env["AI_HEAD"]
@@ -58,10 +186,15 @@ def draft_pr(token: str) -> None:
     if existing:
         pull = existing[0]
     else:
-        evidence = json.dumps(json.loads(env["AI_CHECKS"]), indent=2, sort_keys=True)
-        body = f"Accepted head: `{head}`\n\nChecks for this attempt:\n\n```json\n{evidence}\n```"
+        body = f"Config0 run: `{env['RUN_ID']}`\n\nAccepted head: `{head}`"
+        checks = json.loads(env["AI_CHECKS"])
+        if checks:
+            evidence = json.dumps(checks, indent=2, sort_keys=True)
+            body += f"\n\nChecks for this attempt:\n\n```json\n{evidence}\n```"
+        if env.get("AI_REVIEW_CHECKLIST"):
+            body += "\n\n## Pending operator checks\n\n" + env["AI_REVIEW_CHECKLIST"]
         created = requests.post(f"{api}/pulls", headers=headers, timeout=30,
-                                json={"title": task, "head": branch, "base": base, "body": body, "draft": True})
+                                json={"title": env["AI_TITLE"], "head": branch, "base": base, "body": body, "draft": True})
         created.raise_for_status()
         pull = created.json()
     if pull["head"]["sha"] != head:
@@ -106,30 +239,65 @@ def ticket_in(token: str) -> None:
     write_entry(env["RUN_ID"], ["tickets", env["AI_TASK"]], {"id": issue["id"], "text": text}, env=env)
 
 
-def ticket_out(token: str) -> None:
-    issue_id, draft = env["AI_ISSUE_ID"], env["AI_DRAFT"]
+def epic_in(token: str) -> None:
+    query = """query($ref: String!, $after: String) {
+        issue(id: $ref) {
+            id identifier url
+            children(first: 50, after: $after) {
+                nodes { id identifier title state { type } } pageInfo { hasNextPage endCursor }
+            }
+        }
+    }"""
+    tickets, after = [], None
+    while True:
+        epic = _linear(token, query, {"ref": env["AI_TICKET"], "after": after})["issue"]
+        if not epic:
+            raise ValueError(f"Linear found no issue for {env['AI_TICKET']}")
+        children = epic["children"]
+        # A ticket Linear shows as done, cancelled or a duplicate is not worked again.
+        tickets += [{key: node[key] for key in ("id", "identifier", "title")} for node in children["nodes"]
+                    if node["state"]["type"] not in ("completed", "canceled", "duplicate")]
+        if not children["pageInfo"]["hasNextPage"]:
+            break
+        after = children["pageInfo"]["endCursor"]
+    value = {"id": epic["id"], "identifier": epic["identifier"], "url": epic["url"], "tickets": tickets}
+    write_entry(env["RUN_ID"], json.loads(env["AI_EPIC_PATH"]), value, env=env)
+
+
+def _comment_once(token: str, issue_id: str, link: str, body: str) -> None:
     query = """query($id: String!, $after: String) {
         issue(id: $id) {
             comments(first: 50, after: $after) { nodes { body } pageInfo { hasNextPage endCursor } }
         }
     }"""
     # A link to pull/170 is not a link to pull/17.
-    link = re.compile(rf"{re.escape(draft)}\b")
+    pattern = re.compile(rf"{re.escape(link)}\b")
     after = None
     while True:
         comments = _linear(token, query, {"id": issue_id, "after": after})["issue"]["comments"]
-        if any(link.search(node["body"]) for node in comments["nodes"]):
+        if any(pattern.search(node["body"]) for node in comments["nodes"]):
             return
         if not comments["pageInfo"]["hasNextPage"]:
             break
         after = comments["pageInfo"]["endCursor"]
 
     mutation = "mutation($input: CommentCreateInput!) { commentCreate(input: $input) { success } }"
-    comment = {"issueId": issue_id, "body": f"Draft pull request: {draft}"}
-    if not _linear(token, mutation, {"input": comment})["commentCreate"]["success"]:
-        raise RuntimeError("Linear did not save the draft link")
+    if not _linear(token, mutation, {"input": {"issueId": issue_id, "body": body}})["commentCreate"]["success"]:
+        raise RuntimeError("Linear did not save the comment")
+
+
+def ticket_out(token: str) -> None:
+    draft = env["AI_DRAFT"]
+    _comment_once(token, env["AI_ISSUE_ID"], draft, f"Draft pull request: {draft}")
+
+
+def ticket_run(token: str) -> None:
+    url, status = env["AI_RUN_URL"], env["AI_RUN_STATUS"]
+    _comment_once(token, env["AI_ISSUE_ID"], url, f"The run for this ticket ended {status}: {url}")
 
 
 if __name__ == "__main__":
-    actions = {"draft_pr": draft_pr, "notify": notify, "ticket_in": ticket_in, "ticket_out": ticket_out}
+    actions = {"draft_pr": draft_pr, "check_ecr_trust": check_ecr_trust, "check_import_paths": check_import_paths,
+               "epic_in": epic_in, "notify": notify, "ticket_in": ticket_in,
+               "ticket_out": ticket_out, "ticket_run": ticket_run}
     actions[env["AI_CONNECTION"]](_credential())

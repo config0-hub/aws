@@ -90,14 +90,9 @@ def run(stackargs):
             raise ValueError("a judge's evaluation needs call_name and run_store_key")
         overide_values.update(call_name=stack.call_name, run_store_key=stack.run_store_key)
 
-    stack.add_jiffy_cli(order_type="agent-evaluate::api",
-                        role="agent/evaluate",
-                        pargs="agent evaluate",
-                        overide_values=overide_values,
-                        retries=2,
-                        attempt_group_id=stack.attempt_group_id,
-                        attempt=stack.attempt,
-                        display=True,
-                        human_description=f"Evaluate the {stack.call} of attempt {stack.attempt}")
+    stack.add_agent_evaluate_order(arguments=overide_values,
+                                   attempt_group_id=stack.attempt_group_id,
+                                   attempt=stack.attempt,
+                                   human_description=f"Evaluate the {stack.call} of attempt {stack.attempt}")
 
     return stack.get_results()

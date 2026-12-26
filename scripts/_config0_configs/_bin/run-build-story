@@ -32,13 +32,18 @@ def _exercise(app: Path, path: str) -> tuple[str | None, str | None]:
             while time.monotonic() < deadline:
                 if server.poll() is not None:
                     return None, f"Application exited with {server.returncode} before readiness."
+                # A dropped or stalled answer is the application not ready yet.
                 try:
                     status, _ = _get(port, "/ready")
-                except ConnectionRefusedError:
+                except (ConnectionError, TimeoutError):
                     time.sleep(0.2)
                     continue
                 if status == 200:
-                    status, body = _get(port, path)
+                    # A dropped or stalled answer on the tested page is the check's error.
+                    try:
+                        status, body = _get(port, path)
+                    except (ConnectionError, TimeoutError) as error:
+                        return None, f"GET {path}: {type(error).__name__}: {error}"
                     return body, None if status == 200 else f"HTTP {status}"
                 time.sleep(0.2)
             return None, "Application not ready within 30 seconds."

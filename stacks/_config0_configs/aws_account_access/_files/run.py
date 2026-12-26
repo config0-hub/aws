@@ -5,7 +5,7 @@ level and an inline deny for Config0 secrets in Parameter Store. Only
 config0-executor-remote can assume the role for the grantee before end_time.
 
 tf_executor records the access_grant after apply. Destroying the internal
-project c0-access-<grant id> removes the role. See CON-11, section 2b.
+run_definition c0-access-<grant id> removes the role. See CON-11, section 2b.
 """
 
 from datetime import datetime

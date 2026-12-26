@@ -5,7 +5,7 @@ the tailnet. Design: ai-workflows round 10, §2c and M1 to M3. Build plan: CON-1
 
 ## Placement
 
-saas-api places it as the Tailscale add-on's internal project, one run per install
+saas-api places it as the Tailscale add-on's internal run_definition, one run per install
 (the add-on path `dispatch_addon_stack` already uses). Before dispatch, saas-api checks
 that both input variable sets exist for the hub account. It writes the `tailscale_admin`
 reference row on the add-on schedule, so the worker resolves that set into
