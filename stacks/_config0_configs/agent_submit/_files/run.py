@@ -22,7 +22,7 @@ from jsonschema.validators import validator_for
 # Every value the submit order's fire pass reads from its inputted values
 # (config0_cli handlers/agent_submit.py), copied from the stack arguments.
 SUBMIT_KEYS = (
-    "call_name", "task", "adapter", "model", "key_set_name",
+    "call_name", "task", "dialogue", "adapter", "model", "key_set_name",
     "repository_url", "branch", "repository_credential_set_name",
     "max_turns", "max_budget_usd", "hostname", "server_id",
     "artifact_prefix", "phase2complete_timeout",
@@ -92,6 +92,11 @@ def run(stackargs):
 
     stack.parse.add_required(key="task_schema",
                              types="str")
+
+    # A server created with a dialogue capable runner can ask for replies.
+    # Waiting for a reply counts against the original work deadline.
+    stack.parse.add_optional(key="dialogue",
+                             types="bool")
 
     stack.parse.add_optional(key="adapter",
                              default="claude",
