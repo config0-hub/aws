@@ -4,9 +4,11 @@ import json
 import os
 from pathlib import PurePosixPath
 import re
+from uuid import NAMESPACE_URL, uuid5
 
 import boto3
 
+from config0_commons.util.fqn import parse_asset_fqn
 from config0_publisher.cloud.aws.xe_engine import target_creds_for_sops
 
 
@@ -204,6 +206,41 @@ verify live outputs and access boundaries, export owned day-one GitOps code,
 review Replay on latest main and require zero drift."""
 
 
+def _stage_skills(stack, agent, task_name):
+    """Pin all attempts to the server receiving the builder's files."""
+    server, = stack.get_resource(resource_type="server", hostname=agent.pop("hostname"),
+                                 must_be_one=True, overlay_tfstate=False)
+    agent["server_id"] = server["_id"]
+    # The same stack order may be delivered again. Its paths must still
+    # match the first brief saved by ai_task.
+    skill_id = uuid5(NAMESPACE_URL, f"config0:{stack.run_id}/{stack.stack_id}/{task_name}").hex
+    host = {"AI_INSTANCE": server["instance_id"], "AI_REGION": server["region"], "AI_SKILL_ID": skill_id}
+    # The last group carries the delivery action. Each preceding group owns
+    # the directory named after it under _chrootfiles/skills/.
+    layers = [parse_asset_fqn(group)["name"] for group in stack.skills.name.split()[:-1]]
+    guide = "CLAUDE.md" if agent["adapter"] == "claude" else "AGENTS.md"
+    # Capture the dispatched run clock here. Inside the action TIMEOUT
+    # has already been replaced with the individual order's timeout.
+    stack.skills.insert(display=True, human_description="Stage the builder's skills on the agent server",
+                        env_vars={**host, "AI_SKILL_LAYERS": json.dumps(layers), "AI_GUIDE": guide,
+                                  "AI_RUN_TIMEOUT": os.environ["TIMEOUT"]})
+
+    key = ["builder_instructions", task_name]
+    previous = stack.run_store.get(key)
+    instructions = [
+        "Before editing, read and follow these supplied instructions in order. Use the absolute paths "
+        "even when discovery is off. Resolve references relative to each SKILL.md. These files are "
+        "outside the checkout. Leave them there. If any file is missing, stop and report its path."
+    ]
+    for layer in layers:
+        folder = f"/run/config0-skills-{skill_id}/{layer}"
+        instructions.extend([f"{folder}/{guide}", f"{folder}/SKILL.md"])
+    paths = "\n".join(instructions)
+    if not previous or not previous.endswith(paths):
+        stack.run_store.set(key, f"{previous}\n{paths}" if previous else paths)
+    return host
+
+
 def run(stackargs):
     stack = newStack(stackargs)
     stack.archive.run_timeout = 39600
@@ -234,10 +271,14 @@ def run(stackargs):
     stack.parse.add_required(key="max_turns", types="int", tags="agent")
     stack.parse.add_required(key="max_budget_usd", types="float", tags="agent")
     stack.add_substack("config0-hub:::aws::ai_task")
+    stack.add_execgroup("config0-hub:::aws::skill-stack-authoring config0-hub:::aws::skill-customize "
+                        "config0-hub:::aws::agent-skills", "skills")
+    stack.add_script("config0-hub:::aws::deliver-agent-skills", "clear_skills")
     stack.add_script("config0-hub:::aws::require-ai-checks", "gate")
     stack.add_script("config0-hub:::aws::ai-workflow-connection", "connection")
     stack.add_substack("config0-hub:::aws::draft_pr")
     stack.init_variables()
+    stack.init_execgroups()
     stack.init_substacks()
     stack.init_scripts()
 
@@ -301,14 +342,19 @@ hidden state changes or unverified claims. Explain each veto in findings."""
         checks.append({"check_name": "build", "stack": "config0-hub:::aws::check_build",
                        "arguments": {"build_command": stack.build_command}})
     repo = {**stack.get_tagged_vars(tag="repo"), "branch": "main", "task_name": "iac_change"}
+    agent = stack.get_tagged_vars(tag="agent")
+    host = _stage_skills(stack, agent, repo["task_name"]) if stack.change_kind == "customize" else None
     stack.ai_task.insert(display=True, arguments={
-        **repo, **stack.get_tagged_vars(tag="agent"), "result_selector": "iac_group",
+        **repo, **agent, "result_selector": "iac_group",
         "task": task, "max_attempts": stack.max_attempts, "threshold": 10,
         "task_schema": json.dumps({"type": "object", "required": ["summary"],
                                    "properties": {"summary": {"type": "string"}}}),
         "checks": json.dumps(checks),
         "final_judge_task": review,
     }, human_description="Propose and review the infrastructure change")
+    if host:
+        stack.clear_skills.run(display=True, env_vars={**host, "AI_REMOVE_SKILLS": "yes"},
+                               human_description="Remove the builder's skills from the agent server")
     stack.gate.run(display=True, timeout=120, human_description="Require a change on the accepted head",
                    env_vars={"AI_TASK": repo["task_name"], "AI_REQUIRED": json.dumps([c["check_name"] for c in checks])})
     if stack.change_kind in ("adopt_cloud", "adopt_terraform"):

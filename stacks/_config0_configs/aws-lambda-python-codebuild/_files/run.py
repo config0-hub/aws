@@ -94,7 +94,7 @@ def run(stackargs):
     stack.init_substacks()
 
     # ref 5490734650346
-    stack.add_execgroup(f"{stack.config0_lambda_execgroup_name},{stack.py_to_lambda.name}",
+    stack.add_execgroup(f"{stack.config0_lambda_execgroup_name} {stack.py_to_lambda.name}",
                         "buildgroups")
 
     if not stack.execution_id and os.environ.get("EXECUTION_ID"):
