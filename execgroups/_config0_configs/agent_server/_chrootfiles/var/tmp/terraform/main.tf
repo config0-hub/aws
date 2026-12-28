@@ -159,6 +159,7 @@ resource "aws_instance" "server" {
       claude_version = var.claude_version
       pi_package     = var.pi_package
       pi_version     = var.pi_version
+      t3_enabled     = var.t3_enabled
     }),
     var.tailscale_join_parameter_path == null ? "" : templatefile("${path.module}/tailscale_join.sh", {
       region              = data.aws_region.current.name
@@ -166,6 +167,8 @@ resource "aws_instance" "server" {
       tailscale_tag       = var.tailscale_tag
       hostname            = var.hostname
     }),
+    # Only T3 needs the device's DNS name before the runner starts.
+    var.t3_enabled ? "CONFIG0_T3_ENABLED=true bash \"$${DIST}/install.sh\"\n" : "",
   ])
 
   subnet_id              = var.subnet_id

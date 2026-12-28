@@ -34,6 +34,7 @@ SUBMIT_KEYS = (
 ADAPTER_KEY_SETS = {
     "claude": ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"),
     "pi": ("OPENAI_API_KEY", "ANTHROPIC_API_KEY"),
+    "t3": ("OPENAI_API_KEY",),
 }
 
 
@@ -53,6 +54,8 @@ def _check_call(stack):
             f"{stack.adapter} takes the key set {' or '.join(ADAPTER_KEY_SETS[stack.adapter])}, "
             f"not {stack.key_set_name!r}"
         )
+    if stack.adapter == "t3" and (stack.get_attr("dialogue") or not stack.get_attr("model")):
+        raise ValueError("t3 requires an explicit Pi model and uses native questions with dialogue off")
     if not stack.repository_url.startswith("https://"):
         raise ValueError(f"repository_url must be an https:// URL: {stack.repository_url!r}")
     if stack.max_turns < 1 or stack.max_budget_usd <= 0:
@@ -100,7 +103,7 @@ def run(stackargs):
 
     stack.parse.add_optional(key="adapter",
                              default="claude",
-                             choices=["claude", "pi"],
+                             choices=["claude", "pi", "t3"],
                              types="str")
 
     stack.parse.add_optional(key="model",

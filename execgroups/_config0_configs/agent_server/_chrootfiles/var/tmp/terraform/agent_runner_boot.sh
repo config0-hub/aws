@@ -36,5 +36,10 @@ export CONFIG0_AGENT_PRUNE_AGE_DAYS="${prune_age_days}"
 %{ if max_concurrent != null ~}
 export CONFIG0_AGENT_MAX_CONCURRENT="${max_concurrent}"
 %{ endif ~}
+%{ if t3_enabled ~}
+# main.tf runs install.sh after the Tailscale join on these servers.
+npm install -g t3@0.1.18
+%{ else ~}
 # install.sh writes /etc/config0-agent-runner.env and the systemd unit, then enables it.
 bash "$${DIST}/install.sh"
+%{ endif ~}

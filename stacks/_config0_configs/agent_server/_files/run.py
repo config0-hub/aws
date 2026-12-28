@@ -159,6 +159,12 @@ class Main(newSchedStack):
                                 default="false",
                                 types="bool")
 
+        # One shared T3 Code service behind Tailscale Serve on this server.
+        self.parse.add_optional(key="t3_enabled",
+                                default="false",
+                                tags="tfvar",
+                                types="bool")
+
         self.parse.add_optional(key="tailscale_join_set_name",
                                 default="tailscale_join",
                                 types="str")
@@ -340,6 +346,8 @@ class Main(newSchedStack):
 
         if stack.tailscale_enabled:
             self._set_tailscale_boot()
+        elif stack.t3_enabled:
+            raise ValueError("t3_enabled needs tailscale_enabled for private HTTPS access")
 
         if stack.ssh_enabled:
             self._insert_key_pair()

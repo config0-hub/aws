@@ -41,6 +41,12 @@ variable "tailscale_join_parameter_path" {
   default     = null
 }
 
+variable "t3_enabled" {
+  description = "Install T3 Code at first boot and expose it privately through Tailscale Serve."
+  type        = bool
+  default     = false
+}
+
 variable "tailscale_tag" {
   description = "The tag the server joins the tailnet with, e.g. tag:config0 (Tailscale on only)."
   type        = string
