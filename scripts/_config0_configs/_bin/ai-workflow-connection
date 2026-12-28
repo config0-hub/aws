@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read one named credential in the target account, never in the stack or its orders."""
+"""Read one named credential in the target account, never in the workflow or its orders."""
 
 from base64 import b64decode
 import json
@@ -11,8 +11,8 @@ from botocore.config import Config
 import requests
 
 from config0_commons.data.serialization import get_hash
-from config0_stack_runtime.resource_record import record_resource
-from config0_stack_runtime.run_store import write_entry
+from config0_workflow_runtime.resource_record import record_resource
+from config0_workflow_runtime.run_store import write_entry
 
 
 def _target(service: str):

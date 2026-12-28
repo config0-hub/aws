@@ -8,7 +8,7 @@ resource "aws_cloudwatch_log_group" "build" {
 }
 
 locals {
-  # The aws_codebuild stack renders the buildspec and passes it base64-encoded.
+  # The aws_codebuild workflow renders the buildspec and passes it base64-encoded.
   # Three placeholders are filled here because their values are only known to
   # this execgroup's run: the log bucket, the region and the account.
   buildspec = replace(
@@ -90,7 +90,7 @@ module "codebuild" {
   privileged_mode    = var.privileged_mode
 
   # NO_SOURCE, and the trigger-codebuild Lambda's start_build passes no source
-  # either: every build starts in an empty workspace. With the stack's inline
+  # either: every build starts in an empty workspace. With the workflow's inline
   # buildspec, pre_build clones the commit over SSH with the deploy key. A
   # repository that ships its own buildspec.yml gets it as buildspecOverride,
   # the empty workspace and $S3_LOCATION (the zip pkgcode-to-s3 put in S3).

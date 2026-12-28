@@ -15,8 +15,8 @@
 #   https://docs.aws.amazon.com/aws-managed-policy/latest/reference/Billing.html
 
 locals {
-  # The aws_account level set, fixed per stack version; the aws_account_access
-  # stack's run.py carries the same level names.
+  # The aws_account level set, fixed per workflow version; the aws_account_access
+  # workflow's run.py carries the same level names.
   levels = {
     read_only      = "arn:aws:iam::aws:policy/ReadOnlyAccess"
     view_only      = "arn:aws:iam::aws:policy/job-function/ViewOnlyAccess"

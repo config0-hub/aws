@@ -62,7 +62,7 @@ variable "aws_default_region" {
 locals {
   # c0- and the first 16 hex of the grant id: 19 characters, under
   # CreateUser's 40 and inside its [a-zA-Z][a-zA-Z0-9\-]* pattern. The
-  # elasticache_access stack derives the same name.
+  # elasticache_access workflow derives the same name.
   cache_user_id = "c0-${substr(var.grant_id, 0, 16)}"
 
   arn_prefix = "arn:aws:elasticache:${var.aws_default_region}:${var.aws_account_id}"

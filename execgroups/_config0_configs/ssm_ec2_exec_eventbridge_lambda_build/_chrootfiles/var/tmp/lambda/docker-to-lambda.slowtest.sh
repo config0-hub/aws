@@ -13,7 +13,7 @@
 # the full pad. The done-marker follows the CodeBuild build reaching a terminal
 # state, so the sleep extends the parked window exactly as intended.
 #
-# Selected per-run via the install stack's `script_name` argument. Never
+# Selected per-run via the install workflow's `script_name` argument. Never
 # referenced by the real install (script_name default is docker-to-lambda.sh).
 # SLOWTEST_SLEEP overrides the pad; the default alone clears 900s.
 # ---------------------------------------------------------------------------

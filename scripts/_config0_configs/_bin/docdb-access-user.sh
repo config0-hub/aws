@@ -3,8 +3,8 @@
 # docdb-access-user.sh - create or drop one CON-11 access grant's DocumentDB
 # user: the $external user whose name is the grant role's ARN, authenticated
 # by MONGODB-AWS. The docdb-access-user script group runs it on a host in the
-# cluster's VPC: the docdb_access stack with METHOD=create, before the grant's
-# IAM role exists, and the docdb_access_destroy stack with METHOD=destroy,
+# cluster's VPC: the docdb_access workflow with METHOD=create, before the grant's
+# IAM role exists, and the docdb_access_destroy workflow with METHOD=destroy,
 # before the role is removed. Names follow the CON-11 contract (ops work-log
 # 2026-09-24/con-11-access-requests/contract.md, section 2b).
 #

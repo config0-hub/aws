@@ -4,7 +4,7 @@
 #
 # Runs in the engine's CodeBuild through the codebuild-srcfile script (the
 # same framing as the image-copy stage and the ssm lambda_build order): the
-# openci_tf_install stack seals this file's inputs into the build environment,
+# openci_tf_install workflow seals this file's inputs into the build environment,
 # the engine extracts the src zip and runs ./openci-tf-addon-tofu.py at its
 # root. The engine image carries git, python3, and boto3; tofu is installed
 # here at the pinned TOFU_VERSION because openci-tf needs >= 1.10 (S3 native

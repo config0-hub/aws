@@ -1,0 +1,141 @@
+"""Remove an RDS access grant: the destroy INSTRUCTION of an rds grant run_definition.
+
+The grant run_definition's destroy anchor runs this workflow (saas-api
+``ACCESS_DESTROY_WORKFLOWS``) with the grant's persistent arguments plus the
+generic callback_delete ones: parallel_ids names the one grant schedule. A
+host order has no destroy of its own, so this workflow first runs the
+rds-access-user script group with METHOD=destroy on the same host, which drops
+the grant's database user. The script logs on with the admin login it reads
+from the secret master_user_secret_arn names, the grant's persistent argument,
+so the removal needs no input variables and no sealed row. A missing user is
+done, so every removal places the drop, a retry included. Then, exactly as
+callback_delete does, delete_resources_by_time removes the Terraform-backed
+role and the access_grant row, delete_schedules removes the schedules, and the
+final callback removes the run_definition's SaaS traces.
+
+With keep_database_user true (a removal whose drop cannot log on: the
+database, the host or the secret is gone) no drop order is placed: the
+database user stays, and the run logs a warning naming it; the rest of the
+removal runs as usual.
+
+Names follow the CON-11 contract (ops work-log
+2026-09-24/con-11-access-requests/contract.md, sections 1 and 2b).
+"""
+
+import json
+
+
+def _drop_user(workflow, db_user):
+    """Run the script group with METHOD=destroy on the grant's host, logging
+    on with the login in the secret master_user_secret_arn names, and wait for
+    it before the generic delete."""
+    if not workflow.get_attr("master_user_secret_arn"):
+        raise ValueError(f"master_user_secret_arn is missing from the grant's arguments: "
+                         f"database user {db_user} stays on {workflow.db_endpoint}; only a "
+                         f"removal with keep_database_user can leave it")
+    env_vars = {
+        "METHOD": "destroy",
+        "DB_ENGINE": workflow.db_engine,
+        "DB_ENDPOINT": workflow.db_endpoint,
+        "DB_PORT": workflow.db_port,
+        "DB_NAME": workflow.db_name,
+        "DB_LEVEL": workflow.level,
+        "DB_USER": db_user,
+        "DB_MASTER_USER_SECRET_ARN": workflow.master_user_secret_arn,
+    }
+
+    workflow.add_groups_to_host(display=True,
+                                human_description=f"Drop database user {db_user} on {workflow.db_endpoint}",
+                                env_vars=json.dumps(env_vars),
+                                hostname=workflow.host,
+                                install_name=workflow.install_name,
+                                groups=workflow.db_user_group)
+
+    workflow.wait_all()
+
+
+def run(workflowargs):
+
+    workflow = newWorkflow(workflowargs)
+
+    # The generic callback_delete arguments.
+    workflow.parse.add_required(key="parallel_ids",
+                                default="null")
+
+    workflow.parse.add_required(key="sequential_ids",
+                                default="null")
+
+    workflow.parse.add_required(key="keep_resources",
+                                default="null")
+
+    workflow.parse.add_optional(key="parallel",
+                                default="true")
+
+    # A removal whose drop cannot log on (the database, the host or the
+    # secret is gone) passes keep_database_user: no drop order, and the user
+    # stays.
+    workflow.parse.add_optional(key="keep_database_user",
+                                types="bool",
+                                default="false")
+
+    # The grant's persistent arguments the drop needs.
+    workflow.parse.add_required(key="grant_id",
+                                types="str")
+
+    workflow.parse.add_required(key="level",
+                                types="str",
+                                choices=["connect", "read_only", "read_write"])
+
+    workflow.parse.add_required(key="db_engine",
+                                types="str",
+                                choices=["postgres", "mysql", "mariadb"])
+
+    workflow.parse.add_required(key="db_endpoint",
+                                types="str")
+
+    workflow.parse.add_required(key="db_port",
+                                types="str")
+
+    workflow.parse.add_required(key="db_name",
+                                types="str")
+
+    workflow.parse.add_required(key="host",
+                                types="str")
+
+    workflow.parse.add_required(key="install_name",
+                                types="str")
+
+    # The secret that holds the database's admin login. Read only by a
+    # removal that drops the user, so keep_database_user works without it.
+    workflow.parse.add_optional(key="master_user_secret_arn",
+                                types="str",
+                                default=None)
+
+    workflow.add_hostgroups("config0-hub:::aws::rds-access-user",
+                            "db_user_group")
+
+    workflow.add_subworkflow("config0-hub:::config0_core::callback_delete")
+
+    workflow.init_variables()
+    workflow.init_hostgroups()
+    workflow.init_subworkflows()
+
+    if len(workflow.parallel_ids) != 1:
+        raise ValueError(f"parallel_ids must name the one grant schedule, got {workflow.parallel_ids}")
+
+    db_user = f"c0_{workflow.grant_id[:16]}"
+
+    if workflow.keep_database_user:
+        workflow.logger.warning(f"keep_database_user: database user {db_user} stays on "
+                                f"{workflow.db_endpoint}; no drop order is placed")
+    else:
+        _drop_user(workflow, db_user)
+
+    workflow.callback_delete.insert(display=None, arguments={
+        "parallel_ids": workflow.parallel_ids,
+        "sequential_ids": workflow.sequential_ids,
+        "keep_resources": workflow.keep_resources,
+        "parallel": workflow.parallel,
+    })
+
+    return workflow.get_results()

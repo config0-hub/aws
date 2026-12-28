@@ -6,7 +6,7 @@
 #   - STANDALONE (default): docker build each image, then docker create +
 #     docker cp the zip out to build/<name>.zip. No live AWS.
 #   - UPLOAD_TO_S3=true: additionally upload each zip to S3 with `aws s3 cp`,
-#     so the authoring install stack can run this SAME script under CodeBuild
+#     so the authoring install workflow can run this SAME script under CodeBuild
 #     (the build's own credentials, exactly like the original
 #     py_to_lambda-codebuild/docker-to-lambda.sh).
 #
@@ -27,15 +27,15 @@ export DOCKERFILE_LAMBDA=${DOCKERFILE_LAMBDA:=$SCRIPT_DIR/Dockerfile}
 # name silently never arrived in the build. Same semantics.
 export UPLOAD_TO_S3=${UPLOAD_TO_S3:=false}
 export S3_BUCKET=${S3_BUCKET:=}
-# KEY_PREFIX lets the config0 install stack scope the uploaded zips under a
+# KEY_PREFIX lets the config0 install workflow scope the uploaded zips under a
 # per-execution prefix (e.g. "<execution_id>/"), so a fresh build -> fresh key
 # -> terraform sees a changed s3_key and rolls the code out. Default empty
 # keeps the standalone behavior (upload to the bucket root).
 export KEY_PREFIX=${KEY_PREFIX:=}
-# METHOD rides the SOPS-sealed build env (the install stack's build_envs), not
+# METHOD rides the SOPS-sealed build env (the install workflow's build_envs), not
 # the parent process: CodeBuild never sees the CLI's METHOD. On a destroy run
 # the install job re-emits this order; there is nothing here to tear down (the
-# zips live in the artifact bucket the stack's bucket job deletes), so print
+# zips live in the artifact bucket the workflow's bucket job deletes), so print
 # the markers the CLI's execgroup destroy finalizer reads from the engine
 # ExecutionResult and stop - no docker build, no upload.
 METHOD="${METHOD:-create}"

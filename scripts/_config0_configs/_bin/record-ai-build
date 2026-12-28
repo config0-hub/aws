@@ -8,7 +8,7 @@ import shlex
 
 from config0_publisher.resource.aws_executor import AWSAsyncExecutor
 from config0_qhost_client import QHostClient
-from config0_stack_runtime.run_store import read_entry, write_entry
+from config0_workflow_runtime.run_store import read_entry, write_entry
 
 
 def _build_result() -> dict:

@@ -9,7 +9,7 @@ import time
 
 from config0_commons.util.schedule_status import armed_pending
 from config0_qhost_client import QHostClient
-from config0_stack_runtime.run_store import write_entry
+from config0_workflow_runtime.run_store import write_entry
 
 
 FAILED = {"failed", "timed_out"}

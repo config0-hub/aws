@@ -51,7 +51,7 @@ variable "aws_default_region" {
 
 locals {
   # c0_ and the first 16 hex of the grant id: 19 characters, inside MySQL's
-  # 32-character user name limit. The rds_access stack derives the same name.
+  # 32-character user name limit. The rds_access workflow derives the same name.
   db_user = "c0_${substr(var.grant_id, 0, 16)}"
 
   connect = [

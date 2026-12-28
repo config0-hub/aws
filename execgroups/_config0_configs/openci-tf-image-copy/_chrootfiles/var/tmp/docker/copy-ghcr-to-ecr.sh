@@ -3,7 +3,7 @@
 # Copy the released openci-tf Lambda image from GHCR into the tenant ECR
 # repository. Mirrors openci-tf's scripts/copy_ghcr_image.sh, but standalone
 # for the config0 execgroup: the GHCR reference and the ECR tag arrive as
-# environment variables from the openci_tf_install stack (no openci-tf
+# environment variables from the openci_tf_install workflow (no openci-tf
 # checkout inside the CodeBuild container). Runs under CodeBuild through the
 # codebuild-srcfile script, privileged (DIRECT mode) for docker — the same
 # way any docker-needing execgroup runs (decision 16).

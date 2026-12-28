@@ -7,11 +7,11 @@ log group and also sends logs to `s3://<s3_bucket>/codebuild/logs`.
 ## Source and buildspec
 
 The project uses `NO_SOURCE` and `NO_ARTIFACTS`. Each build starts in an
-empty workspace. The `aws_codebuild` stack supplies a base64-encoded buildspec.
+empty workspace. The `aws_codebuild` workflow supplies a base64-encoded buildspec.
 The execgroup decodes it and substitutes `${s3_bucket}`, `${aws_default_region}`
 and `${aws_account_id}`.
 
-The stack's default `pre_build` writes `SSH_KEY` to `~/.ssh/id_rsa`, fetches
+The workflow's default `pre_build` writes `SSH_KEY` to `~/.ssh/id_rsa`, fetches
 `GIT_URL` and checks out `COMMIT_HASH`. The CI workflow supplies the key from
 `/ec2/keypair/<key_pair_id>` in Parameter Store. If the caller supplies a
 `buildspecOverride`, that buildspec must fetch its own source.
@@ -28,7 +28,7 @@ The stack's default `pre_build` writes `SSH_KEY` to `~/.ssh/id_rsa`, fetches
 ## Runtime
 
 The module requires OpenTofu or Terraform `>= 1.3` and `hashicorp/aws >= 5.0`.
-This execgroup has no provider lock file. The `aws_codebuild` stack selects
+This execgroup has no provider lock file. The `aws_codebuild` workflow selects
 `tofu:1.13.11`.
 
 ## Inputs
@@ -45,7 +45,7 @@ This execgroup has no provider lock file. The `aws_codebuild` stack selects
 | `image_type` | `string` | `LINUX_CONTAINER` | Build environment type |
 | `compute_type` | `string` | `BUILD_GENERAL1_SMALL` | Compute size |
 | `privileged_mode` | `bool` | `true` | Allow Docker builds inside the container |
-| `build_timeout` | `number` | `5` | Minutes per build. The stack passes `444` by default. |
+| `build_timeout` | `number` | `5` | Minutes per build. The workflow passes `444` by default. |
 | `codebuild_env_vars` | `map(string)` | `{}` | Plaintext environment variables |
 | `vpc_id` | `string` | `null` | VPC for builds |
 | `subnet_ids` | `list(string)` | `null` | Build subnets |

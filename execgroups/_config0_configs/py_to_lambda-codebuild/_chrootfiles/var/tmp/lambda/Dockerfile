@@ -1,7 +1,7 @@
 # Builds one Lambda deployment zip inside the engine's CodeBuild run.
 # docker-to-lambda.sh builds this image, then copies
 # $SHARE_DIR/$LAMBDA_PKG_DIR/$LAMBDA_PKG_NAME.zip out of it and uploads the
-# zip to S3 for the aws_lambda stack. Two stages: install the execgroup's
+# zip to S3 for the aws_lambda workflow. Two stages: install the execgroup's
 # pinned requirements into site-packages, then lay the handler source
 # (src.tar.gz) over them and zip the result.
 ARG python_release=3.15

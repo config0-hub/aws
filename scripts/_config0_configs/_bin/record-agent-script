@@ -6,7 +6,7 @@ from os import environ as env
 
 
 def main() -> None:
-    from config0_stack_runtime.run_store import read_entry, write_entry
+    from config0_workflow_runtime.run_store import read_entry, write_entry
 
     scan_key, name = json.loads(env["SCAN_KEY"]), env["SCRIPT_NAME"]
     scan = read_entry(env["RUN_ID"], scan_key, env=env)

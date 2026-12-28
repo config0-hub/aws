@@ -1,5 +1,5 @@
 variable "aws_default_region" {
-  description = "Region the grant's stack runs in."
+  description = "Region the grant's workflow runs in."
   type        = string
 }
 

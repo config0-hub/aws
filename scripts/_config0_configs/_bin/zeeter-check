@@ -65,7 +65,7 @@ def _read_report(call: dict) -> dict | None:
 
 def main() -> None:
     from config0_qhost_client import QHostClient
-    from config0_stack_runtime.run_store import write_entry
+    from config0_workflow_runtime.run_store import write_entry
 
     run = env["RUN_ID"]
     client = QHostClient.from_run_token(env["QHOST_URL"], env["QHOST_JWT_TOKEN"])

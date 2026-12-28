@@ -34,13 +34,13 @@ module "iam_user" {
 | `cloud_tags` | `map(string)` | `{}` | Default tags for AWS resources that support tagging |
 
 The module default allows all S3, ECR, EC2, SSM, EKS, RDS and DynamoDB actions
-on all resources. The `aws_iam` stack supplies its own policy instead. Its
+on all resources. The `aws_iam` workflow supplies its own policy instead. Its
 default includes Lambda rather than DynamoDB. To restrict access, supply a
 policy with the actions and resources the user needs.
 
 ## Outputs
 
-The module declares no Terraform outputs. The `aws_iam` stack maps the access
+The module declares no Terraform outputs. The `aws_iam` workflow maps the access
 key ID and secret from Terraform state into the credentials record.
 
 ## License

@@ -5,8 +5,8 @@
 # MongoDB (the mongodb repo's replica set on EC2), or an RDS or Aurora
 # PostgreSQL or MySQL database with IAM authentication off. The
 # db-password-access-user script group runs it on a host in the database's
-# VPC: the db_password_access stack with METHOD=create, and the
-# db_password_access_destroy stack with METHOD=destroy. Names follow the
+# VPC: the db_password_access workflow with METHOD=create, and the
+# db_password_access_destroy workflow with METHOD=destroy. Names follow the
 # CON-11 contract (ops work-log 2026-09-24/con-11-access-requests/contract.md,
 # section 2b).
 #
@@ -108,7 +108,7 @@ done
 case "$METHOD" in
     create)
         # The password goes into SQL quoted by this script, so it is checked
-        # against the one shape the stack generates. The value is never echoed.
+        # against the one shape the workflow generates. The value is never echoed.
         [[ "${DB_PASSWORD:-}" =~ ^[a-z0-9]{32}$ ]] || fail "DB_PASSWORD must be 32 of [a-z0-9]"
         ;;
     destroy) ;;
@@ -116,11 +116,11 @@ case "$METHOD" in
 esac
 
 # The user name goes into SQL unquoted by the engine's own rules, so it is
-# checked against the one shape the stack derives.
+# checked against the one shape the workflow derives.
 [[ "$DB_USER" =~ ^c0_[0-9a-f]{16}$ ]] || fail "DB_USER must be c0_<16 lowercase hex>, got $DB_USER"
 [[ "$DB_PORT" =~ ^[0-9]+$ ]] || fail "DB_PORT must be a number, got $DB_PORT"
 # MySQL and MariaDB read % in a GRANT's database name as "any characters", so
-# a grant on it would reach every database; the stack refuses it too.
+# a grant on it would reach every database; the workflow refuses it too.
 [[ "$DB_NAME" != *%* ]] || fail "DB_NAME must not contain %, got $DB_NAME"
 
 case "$DB_LEVEL" in

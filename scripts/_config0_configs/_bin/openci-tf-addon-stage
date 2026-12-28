@@ -3,7 +3,7 @@
 openci-tf config0-addon stage runner.
 
 One script, one STAGE env var per execgroup order of the openci_tf_install
-stack. The stack (run.py) declares the stages as scheduled jobs; each job's
+workflow. The workflow (run.py) declares the stages as scheduled jobs; each job's
 execgroup order runs this script inside the tenant config0-worker Lambda with
 the stage selected by STAGE and the lifecycle side selected by METHOD
 (create|destroy). The Lambda ships python, boto3, and requests and nothing
@@ -117,7 +117,7 @@ from config0_publisher.loggerly import Config0Logger
 from config0_publisher.resource.manage import ResourceCmdHelper
 from config0_publisher.resource.manage_output import insert_resource_id
 from config0_publisher.tmpdir import OnDiskTmpDir
-from config0_stack_runtime import stamp_run_identity
+from config0_workflow_runtime import stamp_run_identity
 
 STAGES = (
     "token", "register", "record",
@@ -305,7 +305,7 @@ class _OpenciTfAddonStage(ResourceCmdHelper):
         settings_item) is a region-less thing, so it does not stamp the Lambda's
         region (user decision 2026-09-06: region is NOT required on a resource
         row). The parent addon record carries region; those region-ful rows are
-        written by create_record / the install stack, not here.
+        written by create_record / the install workflow, not here.
         """
         values = {
             "_id": _addon_resource_record_id(ADDON_ID, resource_type, key),
@@ -809,8 +809,8 @@ class _OpenciTfAddonStage(ResourceCmdHelper):
     # The three CodeBuild-created things are destroyed by their own CodeBuild
     # destroy orders (openci-tf-addon-tofu, openci-tf-image-copy), which run in
     # the engine without QHost access. The row for each is deleted HERE, in the
-    # Lambda-side order the destroy stack places right after the CodeBuild
-    # order. That CodeBuild order had to succeed for this one to run (the stack
+    # Lambda-side order the destroy workflow places right after the CodeBuild
+    # order. That CodeBuild order had to succeed for this one to run (the workflow
     # sequences them, must_succeed by default), and it destroys through the same
     # provider that created the thing - its exit 0 IS the confirmation the thing
     # is gone, so this stage just deletes the row. No separate re-check.

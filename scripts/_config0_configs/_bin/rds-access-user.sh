@@ -3,8 +3,8 @@
 # rds-access-user.sh - create or drop one CON-11 access grant's database user
 # on an RDS or Aurora database (PostgreSQL, MySQL or MariaDB), authenticated
 # by IAM. The rds-access-user script group runs it on a host in the
-# database's VPC: the rds_access stack with METHOD=create, before the grant's
-# IAM role exists, and the rds_access_destroy stack with METHOD=destroy,
+# database's VPC: the rds_access workflow with METHOD=create, before the grant's
+# IAM role exists, and the rds_access_destroy workflow with METHOD=destroy,
 # before the role is removed. Names follow the CON-11 contract (ops work-log
 # 2026-09-24/con-11-access-requests/contract.md, section 2b).
 #
@@ -96,11 +96,11 @@ case "$METHOD" in
 esac
 
 # The user name goes into SQL unquoted by the engine's own rules, so it is
-# checked against the one shape the stack derives.
+# checked against the one shape the workflow derives.
 [[ "$DB_USER" =~ ^c0_[0-9a-f]{16}$ ]] || fail "DB_USER must be c0_<16 lowercase hex>, got $DB_USER"
 [[ "$DB_PORT" =~ ^[0-9]+$ ]] || fail "DB_PORT must be a number, got $DB_PORT"
 # MySQL and MariaDB read % in a GRANT's database name as "any characters", so
-# a grant on it would reach every database; the stack refuses it too.
+# a grant on it would reach every database; the workflow refuses it too.
 [[ "$DB_NAME" != *%* ]] || fail "DB_NAME must not contain %, got $DB_NAME"
 
 # connect grants nothing beyond log on.

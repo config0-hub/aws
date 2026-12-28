@@ -36,7 +36,7 @@ module "lambda_function" {
 | `aws_default_region` | `string` | `eu-west-1` | Function region |
 | `handler` | `string` | `app.handler` | Function entry point |
 | `runtime` | `string` | `python3.15` | Lambda runtime |
-| `memory_size` | `number` | `128` | Memory in MB. The `aws_lambda` stack passes `256` by default. |
+| `memory_size` | `number` | `128` | Memory in MB. The `aws_lambda` workflow passes `256` by default. |
 | `lambda_timeout` | `number` | `900` | Invocation timeout in seconds |
 | `lambda_layers` | `string` | `null` | Comma-separated layer ARNs |
 | `lambda_env_vars` | `map(string)` | `{}` | Function environment variables |

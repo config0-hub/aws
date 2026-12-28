@@ -7,7 +7,7 @@ from os import environ as env
 import boto3
 from config0_aws.s3 import strip_s3_uri
 from config0_qhost_client import QHostClient
-from config0_stack_runtime.run_store import write_entry
+from config0_workflow_runtime.run_store import write_entry
 
 
 def _summary(result_ref: str) -> str:

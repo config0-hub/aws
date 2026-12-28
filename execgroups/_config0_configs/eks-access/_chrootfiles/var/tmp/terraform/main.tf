@@ -6,7 +6,7 @@
 # (ops work-log 2026-09-24/con-11-access-requests/contract.md).
 
 locals {
-  # The EKS level set, fixed per stack version; the eks_access stack's run.py
+  # The EKS level set, fixed per workflow version; the eks_access workflow's run.py
   # carries the same table.
   levels = {
     view = {

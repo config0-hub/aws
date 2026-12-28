@@ -11,7 +11,7 @@ import boto3
 from config0_execgroup_runtime.workspace import workspace_s3_key
 from config0_orders import generate_queue_id
 from config0_qhost_client import QHostClient
-from config0_stack_runtime.run_store import write_entry
+from config0_workflow_runtime.run_store import write_entry
 
 
 def _stage() -> None:
