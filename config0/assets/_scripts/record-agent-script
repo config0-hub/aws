@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Record the scan's pin only for an edit in the accepted attempt.
+
+The scan answer names a commit and pins. When a version came from another
+checkout, read the owner's map at the accepted commit to select the patch
+destination. Identical bytes can occur at more than one path.
+"""
+
+from base64 import b64decode
+import codecs
+import hashlib
+import json
+from os import environ as env
+import posixpath
+import re
+
+import boto3
+import requests
+import yaml
+from config0_aws.s3 import strip_s3_uri
+from config0_commons.util.fqn import parse_asset_fqn, split_vcs_provider
+from config0_workflow_runtime.run_assets import worker_resolver
+
+
+def _target(service: str):
+    return boto3.client(service, region_name=env["AWS_DEFAULT_REGION"],
+                        aws_access_key_id=env["CONFIG0_TARGET_AWS_ACCESS_KEY_ID"],
+                        aws_secret_access_key=env["CONFIG0_TARGET_AWS_SECRET_ACCESS_KEY"],
+                        aws_session_token=env["CONFIG0_TARGET_AWS_SESSION_TOKEN"])
+
+
+def _selected_path(parts: dict, brief: dict, blob: str) -> str:
+    """Follow only the map and script paths in the accepted Git tree."""
+    credential = brief["repository"]["credential"]
+    parameter = f"/config0/{env['CONFIG0_OWNER_ID']}/inputvars/{credential['set_name']}"
+    encoded = _target("ssm").get_parameter(Name=parameter, WithDecryption=True)["Parameter"]["Value"]
+    token = b64decode(json.loads(b64decode(encoded))[credential["key"]]).decode()
+    api = f"https://api.github.com/repos/{parts['owner']}/{parts['repo_name']}/git"
+
+    def read(path: str) -> dict:
+        reply = requests.get(f"{api}/{path}", headers={"Authorization": f"Bearer {token}"}, timeout=30)
+        reply.raise_for_status()
+        return reply.json()
+
+    def entries(tree: str) -> dict[str, str]:
+        listing = read(f"trees/{tree}")
+        if listing["truncated"]:
+            raise ValueError(f"Cannot verify script selection from an incomplete Git tree at {env['AI_HEAD']}")
+        return {entry["path"]: entry["sha"] for entry in listing["tree"]}
+
+    root = entries(read(f"commits/{env['AI_HEAD']}")["tree"]["sha"])
+    config = entries(root["config0"])
+    if "contrib_repo.yaml" in config:
+        source = read(f"blobs/{config['contrib_repo.yaml']}")
+        if source["encoding"] != "base64":
+            raise ValueError(f"Cannot read config0/contrib_repo.yaml at {env['AI_HEAD']}")
+        folder = yaml.safe_load(b64decode(source["content"]))["assets"]["scripts"]["folder"]
+    else:
+        folder = "config0/assets/_scripts"
+    path = posixpath.normpath(posixpath.join(folder, parts["name"]))
+    *directories, filename = path.split("/")
+    current = root
+    for directory in directories:
+        current = entries(current[directory])
+    if current[filename] != blob:
+        raise ValueError(f"The published script differs from {path} at {env['AI_HEAD']}")
+    return path
+
+
+def _accepted_blob(path: str, patch: bytes) -> str:
+    """Read the destination and Git blob ID together from the runner's cumulative diff."""
+    # Both text and binary patches name the file here. Match the whole pair
+    # because spaces inside a filename need not be quoted. Git uses C escapes.
+    for section in re.split(rb"^diff --git ", patch, flags=re.M)[1:]:
+        paths, _, change = section.partition(b"\n")
+        if paths.startswith(b'"'):
+            paths = codecs.escape_decode(paths[1:-1].replace(b'" "', b" "))[0]
+        if paths == f"a/{path} b/{path}".encode():
+            index = re.search(rb"^index [0-9a-f]+\.\.([0-9a-f]+)", change, re.M)
+            if index:
+                return index[1].decode()
+    raise ValueError(f"Cannot verify a script edit at the selected path {path} in the accepted patch. "
+                     "Check assets.scripts.folder in config0/contrib_repo.yaml and the file the agent edited.")
+
+
+def _verify_script(address: str) -> None:
+    """Read the same version metadata and content-addressed bytes as launch_script."""
+    resolver = worker_resolver(env, region=env["AWS_DEFAULT_REGION"])
+    binding = resolver.resolve(address, "script")
+    client = resolver.s3_client(binding, "script")
+    vcs, _ = split_vcs_provider(address)
+    parts = parse_asset_fqn(address)
+    name = parts["name"]
+    key = (f"{binding.prefix}scripts/_bin/{vcs}/{parts['owner']}/{parts['repo_name']}/"
+           f"{name}/{name}/{parts['version']}/metadata")
+    meta = json.loads(client.get_object(Bucket=binding.bucket, Key=key)["Body"].read())
+    if binding.fqn != address or meta["fqn"] != address:
+        raise ValueError(f"The published script does not match {address}")
+    digest = meta["file_check_hash"].removeprefix("sha256:")
+    body = client.get_object(Bucket=binding.bucket, Key=f"{binding.prefix}blob/{digest}/data")["Body"].read()
+    if hashlib.sha256(body).hexdigest() != digest:
+        raise ValueError(f"The bytes of {address} do not match the published hash")
+    # Text patches can abbreviate object names. Use the repository's object format.
+    algorithm = "sha256" if len(env["AI_HEAD"]) == 64 else "sha1"
+    blob = hashlib.new(algorithm, f"blob {len(body)}\0".encode() + body).hexdigest()
+    bucket, key = strip_s3_uri(env["AI_DIFF_REF"])
+    s3 = _target("s3")
+    if meta.get("commit_hash") == env["AI_HEAD"] and not meta.get("authoring_subdirectory") and meta.get("repo_loc"):
+        path = meta["repo_loc"]
+    else:
+        # FIRE stores the repository credential reference beside the work patch.
+        brief_key = posixpath.join(posixpath.dirname(key), "brief.json")
+        brief = json.loads(s3.get_object(Bucket=bucket, Key=brief_key)["Body"].read())
+        path = _selected_path(parts, brief, blob)
+    oid = _accepted_blob(path, s3.get_object(Bucket=bucket, Key=key)["Body"].read())
+    if not blob.startswith(oid):
+        raise ValueError(f"The published script {address} differs from the accepted edit at {path}")
+    print(f"Verified {env['AI_HEAD']} {path} {address} sha256:{digest}")
+
+
+def main() -> None:
+    from config0_workflow_runtime.run_store import read_entry, write_entry
+
+    scan_key, name = json.loads(env["SCAN_KEY"]), env["SCRIPT_NAME"]
+    scan = read_entry(env["RUN_ID"], scan_key, env=env)
+    if not scan or scan["status"] != "success":
+        raise ValueError(f"The scan at {scan_key} did not succeed: {scan}")
+    if name not in scan["scripts"]:
+        raise ValueError(f"The scan of {scan['checked_commit']} found no script named {name}. "
+                         f"It found: {', '.join(scan['scripts']) or 'no scripts'}")
+    address = scan["scripts"][name]
+    if scan["checked_commit"] != env["AI_HEAD"]:
+        raise ValueError(f"The scan of {scan['checked_commit']} does not match the accepted commit {env['AI_HEAD']}")
+    _verify_script(address)
+    write_entry(env["RUN_ID"], json.loads(env["ANSWER_KEY"]), {"recorded_by": env["QUEUE_ID"], "script": address}, env=env)
+    print(f"Recorded the script {address}")
+
+
+if __name__ == "__main__":
+    main()
