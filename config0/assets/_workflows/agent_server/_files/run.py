@@ -15,6 +15,8 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """
 
+import re
+
 from config0_publisher.terraform import TFConstructor
 
 
@@ -107,9 +109,7 @@ class Main(newSchedWorkflow):
 
         # The key input variable sets the instance role may read, each by
         # name, never the input-variable prefix.
-        wf.optional("key_set_names",
-                    default="CLAUDE_CODE_OAUTH_TOKEN,ANTHROPIC_API_KEY,OPENAI_API_KEY",
-                    types="str")
+        wf.optional("key_set_names", types="str")
 
         # The customer's bucket prefix, s3://<bucket>/<prefix>/, the server
         # reads its briefs from and writes each order's artifacts under. FIRE
@@ -132,6 +132,9 @@ class Main(newSchedWorkflow):
 
         # One shared T3 Code service behind Tailscale Serve on this server.
         wf.optional("t3_enabled", default="false", tags="tfvar", types="bool")
+
+        # Order chat uses a local T3 service without a private workspace.
+        wf.optional("t3_chat_enabled", default="false", tags="tfvar", types="bool")
 
         wf.optional("tailscale_join_set_name", default="tailscale_join", types="str")
         wf.optional("tailscale_admin_set_name", default="tailscale_admin", types="str")
@@ -187,7 +190,16 @@ class Main(newSchedWorkflow):
         """
         wf = self.wf
 
-        names = [("key_set_names", name.strip()) for name in wf.vars.key_set_names.split(",")]
+        sets = wf.get_attr("key_set_names")
+        if sets is None:
+            sets = "" if wf.vars.t3_chat_enabled else "CLAUDE_CODE_OAUTH_TOKEN,ANTHROPIC_API_KEY,OPENAI_API_KEY"
+        names = [("key_set_names", name.strip()) for name in sets.split(",")]
+        if wf.vars.t3_chat_enabled:
+            if ("key_set_names", "OPENAI_API_KEY") not in names:
+                raise ValueError("t3_chat_enabled needs OPENAI_API_KEY in key_set_names")
+            if any(name in ("tailscale_join", "tailscale_admin", wf.vars.tailscale_join_set_name)
+                   or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name) for _, name in names):
+                raise ValueError("T3 chat needs named input variable sets without Tailscale credentials")
         if wf.vars.tailscale_enabled:
             names.append(("tailscale_join_set_name", wf.vars.tailscale_join_set_name))
         for argument, name in names:
@@ -277,6 +289,14 @@ class Main(newSchedWorkflow):
         self._declare_common_inputs()
         wf.verify_variables()
 
+        if wf.vars.t3_chat_enabled:
+            if wf.vars.lifetime != "permanent":
+                raise ValueError("t3_chat_enabled needs lifetime=permanent")
+            if wf.vars.t3_enabled or wf.vars.tailscale_enabled or wf.vars.ssh_enabled:
+                raise ValueError("t3_chat_enabled cannot use t3_enabled, tailscale_enabled or ssh_enabled")
+            if not re.fullmatch(r"s3://[^/\s*?]+/[^/\s*?][^\s*?]*", wf.get_attr("artifact_prefix") or ""):
+                raise ValueError("t3_chat_enabled needs artifact_prefix s3://<bucket>/<prefix>")
+
         key_parameter_paths = self._key_parameter_paths()
         wf.set_variable("key_parameter_paths",
                         ",".join(key_parameter_paths),
@@ -334,7 +354,11 @@ class Main(newSchedWorkflow):
             values["tailscale"] = True
         tf.include(values=values)
 
-        tf.include(values={"labels": {"lifetime": wf.vars.lifetime}})
+        labels = {"lifetime": wf.vars.lifetime}
+        if wf.vars.t3_chat_enabled:
+            tf.include(values={"t3_chat_enabled": True})
+            labels["t3_chat_enabled"] = "true"
+        tf.include(values={"labels": labels})
 
         # The server record's ids, as aws_ec2_server promotes them, with the
         # instance role and the server's own queue URL beside them.

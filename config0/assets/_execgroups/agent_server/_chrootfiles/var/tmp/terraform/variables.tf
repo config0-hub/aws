@@ -47,6 +47,12 @@ variable "t3_enabled" {
   default     = false
 }
 
+variable "t3_chat_enabled" {
+  description = "Run T3 on loopback for Config0 order chat only."
+  type        = bool
+  default     = false
+}
+
 variable "tailscale_tag" {
   description = "The tag the server joins the tailnet with, e.g. tag:config0 (Tailscale on only)."
   type        = string

@@ -150,16 +150,17 @@ resource "aws_instance" "server" {
   user_data = join("", [
     file("${path.module}/ssm_agent_register.sh"),
     templatefile("${path.module}/agent_runner_boot.sh", {
-      hostname       = var.hostname
-      daemon_pkg_url = var.daemon_pkg_url
-      queue_url      = aws_sqs_queue.server.url
-      region         = data.aws_region.current.name
-      prune_age_days = var.prune_age_days
-      max_concurrent = var.max_concurrent
-      claude_version = var.claude_version
-      pi_package     = var.pi_package
-      pi_version     = var.pi_version
-      t3_enabled     = var.t3_enabled
+      hostname        = var.hostname
+      daemon_pkg_url  = var.daemon_pkg_url
+      queue_url       = aws_sqs_queue.server.url
+      region          = data.aws_region.current.name
+      prune_age_days  = var.prune_age_days
+      max_concurrent  = var.max_concurrent
+      claude_version  = var.claude_version
+      pi_package      = var.pi_package
+      pi_version      = var.pi_version
+      t3_enabled      = var.t3_enabled
+      t3_chat_enabled = var.t3_chat_enabled
     }),
     var.tailscale_join_parameter_path == null ? "" : templatefile("${path.module}/tailscale_join.sh", {
       region              = data.aws_region.current.name
@@ -167,7 +168,7 @@ resource "aws_instance" "server" {
       tailscale_tag       = var.tailscale_tag
       hostname            = var.hostname
     }),
-    # Only T3 needs the device's DNS name before the runner starts.
+    # Only private T3 needs the device's DNS name before the runner starts.
     var.t3_enabled ? "CONFIG0_T3_ENABLED=true bash \"$${DIST}/install.sh\"\n" : "",
   ])
 
@@ -198,6 +199,11 @@ resource "aws_instance" "server" {
     # user data at the first boot only anyway: a later change (the link, a
     # Tailscale toggle) takes a delete and re-add of the server.
     ignore_changes = [user_data]
+
+    precondition {
+      condition     = !var.t3_chat_enabled || (!var.t3_enabled && var.tailscale_join_parameter_path == null && var.ssh_cidr == null)
+      error_message = "Order chat requires a server without private T3, Tailscale or SSH."
+    }
 
     precondition {
       condition     = var.public_subnet || length(local.nat_egress_routes) > 0

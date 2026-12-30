@@ -16,6 +16,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """
 
 import json
+import re
 
 from jsonschema.validators import validator_for
 
@@ -54,8 +55,12 @@ def _check_call(workflow):
             f"{workflow.adapter} takes the key set {' or '.join(ADAPTER_KEY_SETS[workflow.adapter])}, "
             f"not {workflow.key_set_name!r}"
         )
-    if workflow.adapter == "t3" and (workflow.get_attr("dialogue") or not workflow.get_attr("model")):
-        raise ValueError("t3 requires an explicit Pi model and uses native questions with dialogue off")
+    if workflow.adapter == "t3":
+        model = workflow.get_attr("model")
+        if not model or not model.strip():
+            raise ValueError("t3 requires an explicit Pi model")
+        if workflow.get_attr("dialogue") and not re.fullmatch(r"[^/\s]+/\S+", model):
+            raise ValueError("T3 chat requires a Pi model in provider/model format")
     if not workflow.repository_url.startswith("https://"):
         raise ValueError(f"repository_url must be an https:// URL: {workflow.repository_url!r}")
     if workflow.max_turns < 1 or workflow.max_budget_usd <= 0:
@@ -150,6 +155,10 @@ def run(wf):
         server_labels = json.loads(server_labels_json)
         if not isinstance(server_labels, dict):
             raise ValueError("server_labels must be a JSON object of label names to values")
+        if (adapter == "t3" and wf.get_attr("dialogue")
+                and (server_labels.get("lifetime", "permanent") != "permanent"
+                     or server_labels.get("t3_chat_enabled", "true") != "true")):
+            raise ValueError("T3 chat server_labels must select a permanent server with t3_chat_enabled=true")
         overide_values["server_labels"] = server_labels
     if wf.get_attr("labels"):
         labels = json.loads(labels_json)
