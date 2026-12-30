@@ -1,7 +1,7 @@
 """Insert the workflow that an earlier order recorded at answer_key."""
 
 
-def run(workflowargs):
+def run(wf):
     """One insert: the workflow at answer["workflow"], an address with its version.
 
     get_agent_choice, or any order that writes {"workflow": <address>} at
@@ -9,20 +9,15 @@ def run(workflowargs):
     read the answer. The address is used as given, so the workflow runs at the
     version the main workflow locked.
     """
-    workflow = newWorkflow(workflowargs)
-    workflow.parse.add_required(key="answer_key", types="list")
+    answer_key = wf.required("answer_key", types="list")
 
     # The chosen workflow's arguments.
-    workflow.parse.add_optional(key="arguments", types="dict")
-    workflow.init_variables()
+    wf.optional("arguments", types="dict")
 
-    answer = workflow.run_store.get(workflow.answer_key)
+    answer = wf.run_store.get(answer_key)
     if not answer:
-        raise ValueError(f"No answer is recorded at {workflow.answer_key}")
+        raise ValueError(f"No answer is recorded at {answer_key}")
 
-    workflow.add_subworkflow(answer["workflow"], label="launched")
-    workflow.init_subworkflows()
+    wf.add_subworkflow(answer["workflow"], label="launched")
 
-    workflow.launched.insert(display=True, arguments=workflow.get_attr("arguments"))
-
-    return workflow.get_results()
+    wf.workflows.launched.insert(display=True, arguments=wf.get_attr("arguments"))

@@ -38,81 +38,45 @@ def _check_grant(workflow):
                              f'hyphens, got "{value}"')
 
 
-def run(workflowargs):
-    workflow = newWorkflow(workflowargs)
+def run(wf):
+    grant_id = wf.required("grant_id", tags="tfvar", types="str")
+    grantee_owner_id = wf.required("grantee_owner_id", tags="tfvar", types="str")
+    level = wf.required("level", tags="tfvar", types="str", choices=["exec"])
+    end_time = wf.required("end_time", tags="tfvar", types="str")
+    ecs_cluster = wf.required("ecs_cluster", tags="tfvar", types="str")
+    ecs_service = wf.required("ecs_service", tags="tfvar", types="str")
+    aws_default_region = wf.required("aws_default_region", tags="tfvar,db,resource,tf_exec_env", types="str")
+    aws_account_id = wf.required("aws_account_id", tags="tfvar", types="str")
 
-    workflow.parse.add_required(key="grant_id",
-                                tags="tfvar",
-                                types="str")
+    wf.add_execgroup("config0-hub:::aws::ecs-access", "tf_execgroup")
+    wf.add_subworkflow("config0-hub:::config0_core::tf_executor")
 
-    workflow.parse.add_required(key="grantee_owner_id",
-                                tags="tfvar",
-                                types="str")
+    _check_grant(wf)
+    wf.vars.timeout = 600
+    wf.verify_variables()
 
-    workflow.parse.add_required(key="level",
-                                tags="tfvar",
-                                types="str",
-                                choices=["exec"])
+    role_name = f"config0-access-{grant_id}"
 
-    workflow.parse.add_required(key="end_time",
-                                tags="tfvar",
-                                types="str")
-
-    workflow.parse.add_required(key="ecs_cluster",
-                                tags="tfvar",
-                                types="str")
-
-    workflow.parse.add_required(key="ecs_service",
-                                tags="tfvar",
-                                types="str")
-
-    workflow.parse.add_required(key="aws_default_region",
-                                tags="tfvar,db,resource,tf_exec_env",
-                                types="str")
-
-    workflow.parse.add_required(key="aws_account_id",
-                                tags="tfvar",
-                                types="str")
-
-    workflow.add_execgroup("config0-hub:::aws::ecs-access",
-                           "tf_execgroup")
-
-    workflow.add_subworkflow("config0-hub:::config0_core::tf_executor")
-
-    workflow.init_variables()
-    workflow.init_execgroups()
-    workflow.init_subworkflows()
-
-    _check_grant(workflow)
-
-    workflow.set_variable("timeout", 600)
-
-    workflow.verify_variables()
-
-    role_name = f"config0-access-{workflow.grant_id}"
-
-    tf = TFConstructor(workflow=workflow,
+    tf = TFConstructor(workflow=wf,
                        provider="aws",
-                       execgroup_name=workflow.tf_execgroup.name,
+                       execgroup_name=wf.execgroups.tf_execgroup.name,
                        resource_name=role_name,
                        resource_type="access_grant")
 
     tf.include(values={
-        "grant_id": workflow.grant_id,
-        "grantee_owner_id": workflow.grantee_owner_id,
-        "level": workflow.level,
-        "end_time": workflow.end_time,
+        "grant_id": grant_id,
+        "grantee_owner_id": grantee_owner_id,
+        "level": level,
+        "end_time": end_time,
         "role_name": role_name,
-        "role_arn": f"arn:aws:iam::{workflow.aws_account_id}:role/{role_name}",
+        "role_arn": f"arn:aws:iam::{aws_account_id}:role/{role_name}",
         "target_kind": TARGET_KIND,
-        "target_name": f"{workflow.ecs_cluster}/{workflow.ecs_service}",
-        "ecs_cluster": workflow.ecs_cluster,
-        "ecs_service": workflow.ecs_service,
-        "aws_account_id": workflow.aws_account_id,
-        "region": workflow.aws_default_region,
-        "workflow_fqn": workflow.workflowargs["workflow"],
+        "target_name": f"{ecs_cluster}/{ecs_service}",
+        "ecs_cluster": ecs_cluster,
+        "ecs_service": ecs_service,
+        "aws_account_id": aws_account_id,
+        "region": aws_default_region,
+        "workflow_fqn": wf.workflowargs["workflow"],
     })
 
-    workflow.tf_executor.insert(display=True, **tf.get())
-
-    return workflow.get_results()
+    wf.workflows.tf_executor.insert(display=True, **tf.get())

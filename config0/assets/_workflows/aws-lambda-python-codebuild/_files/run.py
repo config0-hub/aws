@@ -16,137 +16,91 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """
 
 
-
-def run(workflowargs):
-
+def run(wf):
     import json
     import os
 
-    # instantiate authoring workflow
-    workflow = newWorkflow(workflowargs)
-
     # Add default variables
-    workflow.parse.add_required(key="config0_lambda_execgroup_name")
-    workflow.parse.add_required(key="lambda_name")
-    workflow.parse.add_required(key="s3_bucket")
+    config0_lambda_execgroup_name = wf.required("config0_lambda_execgroup_name")
+    lambda_name = wf.required("lambda_name")
+    s3_bucket = wf.required("s3_bucket")
+    handler = wf.optional("handler", default="app.handler")
+    runtime = wf.optional("runtime", default="python3.15")
+    memory_size = wf.optional("memory_size", default="256")
+    lambda_timeout = wf.optional("lambda_timeout", default="900")
+    lambda_layers = wf.optional("lambda_layers")
+    policy_template_hash = wf.optional("policy_template_hash")
+    manage_log_group = wf.optional("manage_log_group", types="bool")
+    aws_default_region = wf.optional("aws_default_region", default="us-east-1")
+    lambda_env_vars_hash = wf.optional("lambda_env_vars_hash")
+    cloud_tags_hash = wf.optional("cloud_tags_hash", default='null')
+    stateful_id = wf.optional("stateful_id", default="_random")
 
-    workflow.parse.add_optional(key="handler",
-                                default="app.handler")
+    # None lets an unset execution ID fall back to the environment or stateful ID.
+    wf.optional("execution_id", default=None)
+    share_dir = wf.optional("share_dir", default="/var/tmp/share")
+    script_name = wf.optional("script_name", default="docker-to-lambda.sh")  # script name to run in codebuild
 
-    workflow.parse.add_optional(key="runtime",
-                                default="python3.15")
-
-    workflow.parse.add_optional(key="memory_size",
-                                default="256")
-
-    workflow.parse.add_optional(key="lambda_timeout",
-                                default="900")
-
-    workflow.parse.add_optional(key="lambda_layers")
-    workflow.parse.add_optional(key="policy_template_hash")
-    workflow.parse.add_optional(key="manage_log_group", types="bool")
-
-    workflow.parse.add_optional(key="aws_default_region",
-                                default="us-east-1")
-
-    workflow.parse.add_optional(key="lambda_env_vars_hash")
-
-    workflow.parse.add_optional(key="cloud_tags_hash",
-                                default='null')
-
-    workflow.parse.add_optional(key="stateful_id",
-                                default="_random")
-
-    workflow.parse.add_optional(key="execution_id",
-                                default=None)  # None registers the key unset; the legacy "null"
-                                            # string is TRUTHY in the rewrite, so the
-                                            # if-not-execution_id resolution below never fired
-                                            # and the buildspec baked executions/null/done
-
-    workflow.parse.add_optional(key="share_dir",
-                                default="/var/tmp/share")
-
-    workflow.parse.add_optional(key="script_name",
-                                default="docker-to-lambda.sh")  # script name to run in codebuild
-
-    workflow.parse.add_optional(key="build_timeout",
-                                types="int",
-                                default=600)  # MUST stay a literal: workflow introspection reconstructs
-                                           # declaration lines only, so a module constant here
-                                           # resolves to a mock and breaks the scan
+    build_timeout = wf.optional("build_timeout", types="int", default=600)
 
     # CodeBuild compute size for the build order (AWS values:
     # BUILD_GENERAL1_SMALL|MEDIUM|LARGE|XLARGE|2XLARGE); no default, the
     # engine's own project default applies when unset.
-    workflow.parse.add_optional(key="compute_type",
-                                types="str")
+    compute_type = wf.optional("compute_type", types="str")
 
     # declare execution groups
-    workflow.add_execgroup("config0-hub:::aws::py_to_lambda-codebuild",
-                           "py_to_lambda")
+    wf.add_execgroup("config0-hub:::aws::py_to_lambda-codebuild", "py_to_lambda")
 
     # add subworkflow
-    workflow.add_subworkflow('config0-hub:::aws::aws_lambda')
-
-    # initialize variables
-    workflow.init_variables()
-    workflow.init_execgroups()
-    workflow.init_subworkflows()
+    wf.add_subworkflow('config0-hub:::aws::aws_lambda')
 
     # ref 5490734650346
-    workflow.add_execgroup(f"{workflow.config0_lambda_execgroup_name} {workflow.py_to_lambda.name}",
-                           "buildgroups")
+    # Combine the caller's group and the declared Lambda build group in one order.
+    wf.add_execgroup(f"{config0_lambda_execgroup_name} {wf.execgroups.py_to_lambda.name}", "buildgroups")
 
-    if not workflow.execution_id and os.environ.get("EXECUTION_ID"):
-        workflow.set_variable("execution_id", os.environ["EXECUTION_ID"])
-    elif not workflow.execution_id:
-        workflow.set_variable("execution_id", workflow.stateful_id)
+    if not wf.vars.execution_id and os.environ.get("EXECUTION_ID"):
+        wf.vars.execution_id = os.environ["EXECUTION_ID"]
+    elif not wf.vars.execution_id:
+        wf.vars.execution_id = stateful_id
 
-    # reset exec groups
-    workflow.reset_execgroups()
-
-    # set more workflow vars
-    workflow.set_variable("run_share_dir",
-                          os.path.join(workflow.share_dir,
-                          workflow.stateful_id))
+    wf.vars.run_share_dir = os.path.join(share_dir, stateful_id)
 
     # create lambda zip file
     build_envs = {
-        'DOCKER_TEMP_IMAGE': f'{workflow.lambda_name}-temp',
-        'LAMBDA_PKG_NAME': workflow.lambda_name,
+        'DOCKER_TEMP_IMAGE': f'{lambda_name}-temp',
+        'LAMBDA_PKG_NAME': lambda_name,
         'LAMBDA_PKG_DIR': "/var/tmp/package/lambda",
-        'PYTHON_VERSION': workflow.runtime.split("python")[1],
-        'S3_BUCKET': workflow.s3_bucket,
-        'STATEFUL_ID': workflow.stateful_id,
-        'EXECUTION_ID': workflow.execution_id,
-        'TMP_BUCKET': workflow.tmp_bucket,
-        'SHARE_DIR': workflow.share_dir,
+        'PYTHON_VERSION': runtime.split("python")[1],
+        'S3_BUCKET': s3_bucket,
+        'STATEFUL_ID': stateful_id,
+        'EXECUTION_ID': wf.vars.execution_id,
+        'TMP_BUCKET': wf.tmp_bucket,
+        'SHARE_DIR': share_dir,
         'WORKING_SUBDIR': 'var/tmp/lambda',
-        'RUN_SHARE_DIR': workflow.run_share_dir,
-        'CHROOTFILES_DEST_DIR': workflow.run_share_dir,
-        'WORKING_DIR': workflow.run_share_dir,
-        'SCRIPT_NAME': workflow.script_name,  # rides the SOPS-sealed env; the engine build
-                                           # runs ${SCRIPT_NAME:-docker-to-lambda.sh}
-                                           # (codebuild_srcfile_helper.py SRCFILE_BUILD_CMDS)
-        'BUILD_TIMEOUT': workflow.build_timeout,
+        'RUN_SHARE_DIR': wf.vars.run_share_dir,
+        'CHROOTFILES_DEST_DIR': wf.vars.run_share_dir,
+        'WORKING_DIR': wf.vars.run_share_dir,
+        # The engine runs ${SCRIPT_NAME:-docker-to-lambda.sh} from the SOPS-sealed env.
+        'SCRIPT_NAME': script_name,
+        'BUILD_TIMEOUT': build_timeout,
         'DIRECT': "True",  # Docker needs the engine's privileged CodeBuild delivery.
-        "AWS_DEFAULT_REGION": workflow.aws_default_region
+        "AWS_DEFAULT_REGION": aws_default_region
     }
 
     # Rides the CODEBUILD_PARAMS_HASH channel beside BUILD_TIMEOUT; the
     # publisher sends it as the engine payload's compute_type.
-    if workflow.get_attr("compute_type"):
-        build_envs['BUILD_COMPUTE_TYPE'] = workflow.compute_type
+    if wf.get_attr("compute_type"):
+        build_envs['BUILD_COMPUTE_TYPE'] = compute_type
 
     # we need to declare app initially - lambda app
     env_vars = {
-        'CODEBUILD_PARAMS_HASH': workflow.b64_encode({
+        'CODEBUILD_PARAMS_HASH': wf.b64_encode({
             "env_vars": build_envs,
             "build_env_vars": build_envs}
         ),
-        'CHROOTFILES_DEST_DIR': workflow.run_share_dir,
-        "AWS_DEFAULT_REGION": workflow.aws_default_region,
-        'WORKING_DIR': workflow.run_share_dir,
+        'CHROOTFILES_DEST_DIR': wf.vars.run_share_dir,
+        "AWS_DEFAULT_REGION": aws_default_region,
+        'WORKING_DIR': wf.vars.run_share_dir,
         'APP_NAME': "lambda",
         'APP_DIR': "var/tmp/lambda"
     }
@@ -158,56 +112,53 @@ def run(workflowargs):
     # chained sessions, so max_session_duration does not lift it), fail loud
     # past it). Ask for the build's own timeout plus queue/provisioning
     # headroom; no clamp here.
-    order_timeout = int(workflow.build_timeout) + 600
+    order_timeout = int(build_timeout) + 600
 
     inputargs = {
-        "name": workflow.lambda_name,
+        "name": lambda_name,
         "env_vars": json.dumps(env_vars),
         "timeout": order_timeout
     }
 
-    if workflow.cloud_tags_hash:
-        inputargs["cloud_tags_hash"] = workflow.cloud_tags_hash
+    if cloud_tags_hash:
+        inputargs["cloud_tags_hash"] = cloud_tags_hash
 
-    workflow.buildgroups.insert(**inputargs)
+    wf.execgroups.buildgroups.insert(**inputargs)
 
     # create lambda function
     arguments = {
-        "s3_key": f"{workflow.lambda_name}.zip",
-        "lambda_name": workflow.lambda_name,
-        "s3_bucket": workflow.s3_bucket,
-        "handler": workflow.handler,
-        "runtime": workflow.runtime,
-        "memory_size": workflow.memory_size,
-        "lambda_timeout": workflow.lambda_timeout,
-        "aws_default_region": workflow.aws_default_region
+        "s3_key": f"{lambda_name}.zip",
+        "lambda_name": lambda_name,
+        "s3_bucket": s3_bucket,
+        "handler": handler,
+        "runtime": runtime,
+        "memory_size": memory_size,
+        "lambda_timeout": lambda_timeout,
+        "aws_default_region": aws_default_region
     }
 
-    if workflow.get_attr("manage_log_group"):
-        arguments["manage_log_group"] = workflow.manage_log_group
+    if wf.get_attr("manage_log_group"):
+        arguments["manage_log_group"] = manage_log_group
 
-    if workflow.get_attr("policy_template_hash"):
-        arguments["policy_template_hash"] = workflow.policy_template_hash
+    if wf.get_attr("policy_template_hash"):
+        arguments["policy_template_hash"] = policy_template_hash
 
-    if workflow.get_attr("lambda_layers"):
-        arguments["lambda_layers"] = workflow.lambda_layers
+    if wf.get_attr("lambda_layers"):
+        arguments["lambda_layers"] = lambda_layers
 
-    if workflow.get_attr("lambda_env_vars_hash"):
-        arguments["lambda_env_vars_hash"] = workflow.lambda_env_vars_hash
+    if wf.get_attr("lambda_env_vars_hash"):
+        arguments["lambda_env_vars_hash"] = lambda_env_vars_hash
 
-    if workflow.cloud_tags_hash:
-        arguments["cloud_tags_hash"] = workflow.cloud_tags_hash
+    if cloud_tags_hash:
+        arguments["cloud_tags_hash"] = cloud_tags_hash
 
-    if workflow.get_attr("stateful_id"):
-        arguments["stateful_id"] = workflow.stateful_id
+    if wf.get_attr("stateful_id"):
+        arguments["stateful_id"] = stateful_id
 
     inputargs = {
         "arguments": arguments,
         "automation_phase": "infrastructure",
-        "human_description": f'Create lambda function for {workflow.lambda_name}'
+        "human_description": f'Create lambda function for {lambda_name}'
     }
 
-    workflow.aws_lambda.insert(display=True,
-                               **inputargs)
-
-    return workflow.get_results()
+    wf.workflows.aws_lambda.insert(display=True, **inputargs)

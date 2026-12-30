@@ -71,56 +71,40 @@ def _get_default_policy(workflow):
     return policy
 
 
-def run(workflowargs):
+def run(wf):
     """Declare an IAM user, its access key and an attached policy."""
-    workflow = newWorkflow(workflowargs)
-
-    workflow.parse.add_required(key="iam_name",
-                                tags="resource,db,tf_exec_env,tfvar",
-                                types="str")
-
-    workflow.parse.add_required(key="policy_name",
-                                tags="resource,db,tf_exec_env,tfvar",
-                                types="str")
-
-    workflow.parse.add_optional(key="aws_default_region",
-                                default="eu-west-1",
-                                tags="tfvar,db,resource,tf_exec_env",
-                                types="str")
+    wf.required("iam_name", tags="resource,db,tf_exec_env,tfvar", types="str")
+    policy_name = wf.required("policy_name", tags="resource,db,tf_exec_env,tfvar", types="str")
+    wf.optional("aws_default_region", default="eu-west-1", tags="tfvar,db,resource,tf_exec_env", types="str")
 
     # A complete policy takes precedence over individual statements.
-    workflow.parse.add_optional(key="policy_hash")
-    workflow.parse.add_optional(key="allows_hash")
-    workflow.parse.add_optional(key="denies_hash")
+    policy_hash = wf.optional("policy_hash")
+    wf.optional("allows_hash")
+    wf.optional("denies_hash")
 
-    workflow.add_execgroup("config0-hub:::aws::iam-keys",
-                           "tf_execgroup")
+    wf.add_execgroup("config0-hub:::aws::iam-keys", "tf_execgroup")
 
-    workflow.add_subworkflow('config0-hub:::config0_core::tf_executor')
+    wf.add_subworkflow('config0-hub:::config0_core::tf_executor')
 
-    workflow.init_variables()
-    workflow.init_execgroups()
-    workflow.init_subworkflows()
-
-    if workflow.get_attr("policy_hash"):
-        policy = workflow.b64_decode(str(workflow.policy_hash).strip())
+    if wf.get_attr("policy_hash"):
+        policy = wf.b64_decode(str(policy_hash).strip())
     else:
-        policy = _get_default_policy(workflow)
+        policy = _get_default_policy(wf)
 
-    workflow.set_variable("policy",
-                          workflow.b64_encode(policy),
-                          tags="tfvar",
-                          types="str")
+    wf.set_variable("policy",
+                    wf.b64_encode(policy),
+                    tags="tfvar",
+                    types="str")
 
-    workflow.set_variable("timeout", 600)
+    wf.vars.timeout = 600
 
-    workflow.verify_variables()
+    wf.verify_variables()
 
-    tf = TFConstructor(workflow=workflow,
+    tf = TFConstructor(workflow=wf,
                        provider="aws",
                        terraform_type="aws_iam_access_key",
-                       execgroup_name=workflow.tf_execgroup.name,
-                       resource_name=workflow.policy_name,
+                       execgroup_name=wf.execgroups.tf_execgroup.name,
+                       resource_name=policy_name,
                        resource_type="credentials")
 
     tf.include(keys=["id", "secret"], values={"cred_type": "aws"})
@@ -134,6 +118,4 @@ def run(workflowargs):
 
     tf.exclude(keys=["ses_smtp_password_v4"])
 
-    workflow.tf_executor.insert(display=True, **tf.get())
-
-    return workflow.get_results()
+    wf.workflows.tf_executor.insert(display=True, **tf.get())

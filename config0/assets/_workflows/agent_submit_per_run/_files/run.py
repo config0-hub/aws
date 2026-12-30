@@ -66,7 +66,7 @@ def _check_call(workflow):
     return task_schema
 
 
-def run(workflowargs):
+def run(wf):
     """One agent call on a server that lives for this run only (design A1).
 
     1. agent_server creates the server ai-<run id>, its queue and its role,
@@ -84,86 +84,47 @@ def run(workflowargs):
     run's run_timeout.
     """
 
-    workflow = newWorkflow(workflowargs)
-    workflow.archive.run_timeout = 7200
+    wf.run_timeout = 7200
 
     # The server: where it runs and what it may write.
-    workflow.parse.add_required(key="subnet_id",
-                                types="str")
+    subnet_id = wf.required("subnet_id", types="str")
 
     # On: a public address and no NAT egress check, as agent_server takes it.
-    workflow.parse.add_optional(key="public_subnet",
-                                default="false",
-                                types="bool")
-
-    workflow.parse.add_required(key="aws_default_region",
-                                types="str")
-
-    workflow.parse.add_optional(key="instance_type",
-                                types="str")
+    public_subnet = wf.optional("public_subnet", default="false", types="bool")
+    aws_default_region = wf.required("aws_default_region", types="str")
+    instance_type = wf.optional("instance_type", types="str")
 
     # The call, as agent_submit takes it.
-    workflow.parse.add_required(key="call_name",
-                                types="str")
-
-    workflow.parse.add_required(key="task",
-                                types="str")
-
-    workflow.parse.add_required(key="task_schema",
-                                types="str")
-
-    workflow.parse.add_optional(key="adapter",
-                                default="claude",
-                                choices=["claude", "pi"],
-                                types="str")
-
-    workflow.parse.add_optional(key="model",
-                                types="str")
-
-    workflow.parse.add_required(key="key_set_name",
-                                types="str")
-
-    workflow.parse.add_required(key="repository_url",
-                                types="str")
+    call_name = wf.required("call_name", types="str")
+    wf.required("task", types="str")
+    wf.required("task_schema", types="str")
+    wf.optional("adapter", default="claude", choices=["claude", "pi"], types="str")
+    wf.optional("model", types="str")
+    key_set_name = wf.required("key_set_name", types="str")
+    wf.required("repository_url", types="str")
 
     # Empty, the daemon clones the repository's default branch.
-    workflow.parse.add_optional(key="branch",
-                                default="",
-                                types="str")
-
-    workflow.parse.add_optional(key="repository_credential_set_name",
-                                types="str")
-
-    workflow.parse.add_required(key="max_turns",
-                                types="int")
-
-    workflow.parse.add_required(key="max_budget_usd",
-                                types="float")
-
-    workflow.parse.add_required(key="artifact_prefix",
-                                types="str")
+    wf.optional("branch", default="", types="str")
+    repository_credential_set_name = wf.optional("repository_credential_set_name", types="str")
+    wf.required("max_turns", types="int")
+    wf.required("max_budget_usd", types="float")
+    artifact_prefix = wf.required("artifact_prefix", types="str")
 
     # The result row's labels, a JSON object, as agent_submit takes it.
-    workflow.parse.add_optional(key="labels",
-                                types="str")
+    wf.optional("labels", types="str")
 
     # P, short enough by default that the server, the park and the removal
     # fit this workflow's run_timeout.
-    workflow.parse.add_optional(key="phase2complete_timeout",
-                                default=1800,
-                                types="int")
+    wf.optional("phase2complete_timeout", default=1800, types="int")
 
-    workflow.add_subworkflow("config0-hub:::aws::agent_server")
-    workflow.add_subworkflow("config0-hub:::aws::agent_submit")
-    workflow.add_subworkflow("config0-hub:::config0_core::delete_resource")
-
-    workflow.init_variables()
-    workflow.init_subworkflows()
+    wf.add_subworkflow("config0-hub:::aws::agent_server")
+    wf.add_subworkflow("config0-hub:::aws::agent_submit")
+    wf.add_subworkflow("config0-hub:::config0_core::delete_resource")
 
     # The call's own checks, before the server exists (agent_submit repeats them).
-    _check_call(workflow)
+    _check_call(wf)
 
-    hostname = _per_run_hostname(workflow.run_id)
+    hostname = _per_run_hostname(wf.run_id)
     # agent_server names the instance role agent-server-<hostname>, and IAM caps
     # a role name at 64 characters: refused here, before the server, not in Terraform.
     role_name = f"agent-server-{hostname}"
@@ -172,48 +133,46 @@ def run(workflowargs):
                          "IAM allows at most 64, so the run id may be at most 48")
 
     # The exact named reads of the submit order, nothing wider.
-    key_set_names = [workflow.key_set_name]
-    if workflow.get_attr("repository_credential_set_name"):
-        key_set_names.append(workflow.repository_credential_set_name)
+    key_set_names = [key_set_name]
+    if wf.get_attr("repository_credential_set_name"):
+        key_set_names.append(repository_credential_set_name)
 
     server_arguments = {
         # agent_server is a Class Helper: run its server job alone, as
         # saas-api's per-job expansion would, never its notifiers.
         "jobs": ["server"],
         "hostname": hostname,
-        "subnet_id": workflow.subnet_id,
-        "public_subnet": workflow.public_subnet,
-        "aws_default_region": workflow.aws_default_region,
-        "artifact_prefix": workflow.artifact_prefix,
+        "subnet_id": subnet_id,
+        "public_subnet": public_subnet,
+        "aws_default_region": aws_default_region,
+        "artifact_prefix": artifact_prefix,
         "key_set_names": ",".join(key_set_names),
         "lifetime": "per_run",
     }
-    if workflow.get_attr("instance_type"):
-        server_arguments["instance_type"] = workflow.instance_type
+    if wf.get_attr("instance_type"):
+        server_arguments["instance_type"] = instance_type
 
-    workflow.agent_server.insert(display=True,
-                                 arguments=server_arguments,
-                                 human_description=f"Create the per-run agent server {hostname}")
+    wf.workflows.agent_server.insert(display=True,
+                                     arguments=server_arguments,
+                                     human_description=f"Create the per-run agent server {hostname}")
 
     # The submit order needs the server row, written when its order finalizes.
-    workflow.wait_all()
+    wf.wait_all()
 
-    submit_arguments = {key: workflow.get_attr(key) for key in SUBMIT_ARGUMENTS
-                        if workflow.get_attr(key) is not None}
+    submit_arguments = {key: wf.get_attr(key) for key in SUBMIT_ARGUMENTS
+                        if wf.get_attr(key) is not None}
     submit_arguments["hostname"] = hostname
 
-    workflow.agent_submit.insert(display=True,
-                                 arguments=submit_arguments,
-                                 human_description=f'Submit "{workflow.call_name}" to {hostname}')
+    wf.workflows.agent_submit.insert(display=True,
+                                     arguments=submit_arguments,
+                                     human_description=f'Submit "{call_name}" to {hostname}')
 
     # Removal follows only a settled submit order; a failed one fails the job,
     # so the removal never runs and the server stays.
-    workflow.wait_all()
+    wf.wait_all()
 
-    workflow.delete_resource.insert(display=True,
-                                    arguments={"resource_type": "server",
-                                               "hostname": hostname,
-                                               "must_exists": "true"},
-                                    human_description=f"Remove the per-run agent server {hostname}")
-
-    return workflow.get_results()
+    wf.workflows.delete_resource.insert(display=True,
+                                        arguments={"resource_type": "server",
+                                                   "hostname": hostname,
+                                                   "must_exists": "true"},
+                                        human_description=f"Remove the per-run agent server {hostname}")

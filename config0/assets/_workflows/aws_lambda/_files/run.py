@@ -16,100 +16,51 @@
 from config0_publisher.terraform import TFConstructor
 
 
-def run(workflowargs):
+def run(wf):
     """Declare a Lambda function from a deployment package already in S3."""
-    workflow = newWorkflow(workflowargs)
 
-    workflow.parse.add_required(key="s3_bucket",
-                                tags="tfvar,db",
-                                types="str")
-
-    workflow.parse.add_required(key="lambda_name",
-                                tags="tfvar,db",
-                                types="str")
-
-    workflow.parse.add_optional(key="handler",
-                                default="app.handler",
-                                tags="tfvar,db",
-                                types="str")
-
-    workflow.parse.add_optional(key="runtime",
-                                default="python3.15",
-                                tags="tfvar,db",
-                                types="str")
-
-    workflow.parse.add_optional(key="memory_size",
-                                default="256",
-                                tags="tfvar",
-                                types="int")
-
-    workflow.parse.add_optional(key="lambda_timeout",
-                                default="900",
-                                tags="tfvar",
-                                types="int")
-
-    workflow.parse.add_optional(key="lambda_layers",
-                                tags="tfvar,db",
-                                types="str")
-
-    workflow.parse.add_optional(key="s3_key",
-                                tags="tfvar,db",
-                                types="str")
-
-    workflow.parse.add_optional(key="manage_log_group",
-                                tags="tfvar",
-                                types="bool")
-
-    workflow.parse.add_optional(key="policy_template_hash",
-                                tags="tfvar",
-                                types="str")
+    wf.required("s3_bucket", tags="tfvar,db", types="str")
+    lambda_name = wf.required("lambda_name", tags="tfvar,db", types="str")
+    wf.optional("handler", default="app.handler", tags="tfvar,db", types="str")
+    wf.optional("runtime", default="python3.15", tags="tfvar,db", types="str")
+    wf.optional("memory_size", default="256", tags="tfvar", types="int")
+    wf.optional("lambda_timeout", default="900", tags="tfvar", types="int")
+    wf.optional("lambda_layers", tags="tfvar,db", types="str")
+    wf.optional("s3_key", tags="tfvar,db", types="str")
+    wf.optional("manage_log_group", tags="tfvar", types="bool")
+    wf.optional("policy_template_hash", tags="tfvar", types="str")
 
     # Decoded below into the lambda_env_vars Terraform variable.
-    workflow.parse.add_optional(key="lambda_env_vars_hash",
-                                types="str")
+    lambda_env_vars_hash = wf.optional("lambda_env_vars_hash", types="str")
+    aws_default_region = wf.optional("aws_default_region",
+                                     default="eu-west-1",
+                                     tags="tfvar,resource,db,tf_exec_env",
+                                     types="str")
 
-    workflow.parse.add_optional(key="aws_default_region",
-                                default="eu-west-1",
-                                tags="tfvar,resource,db,tf_exec_env",
-                                types="str")
+    wf.add_execgroup("config0-hub:::aws::add_lambda", "tf_execgroup")
+    wf.add_subworkflow('config0-hub:::config0_core::tf_executor')
 
-    workflow.add_execgroup("config0-hub:::aws::add_lambda",
-                           "tf_execgroup")
+    if not wf.get_attr("s3_key"):
+        wf.set_variable("s3_key", f"{lambda_name}.zip", tags="tfvar", types="str")
 
-    workflow.add_subworkflow('config0-hub:::config0_core::tf_executor')
-
-    workflow.init_variables()
-    workflow.init_execgroups()
-    workflow.init_subworkflows()
-
-    if not workflow.get_attr("s3_key"):
-        workflow.set_variable("s3_key",
-                              f"{workflow.lambda_name}.zip",
-                              tags="tfvar",
-                              types="str")
-
-    if workflow.get_attr("lambda_env_vars_hash"):
-        lambda_env_vars = workflow.b64_decode(workflow.lambda_env_vars_hash)
+    if wf.get_attr("lambda_env_vars_hash"):
+        lambda_env_vars = wf.b64_decode(lambda_env_vars_hash)
     else:
         lambda_env_vars = {}
 
     # This limits the deployment order, not the Lambda invocation.
-    workflow.set_variable("timeout", 600)
+    wf.vars.timeout = 600
+    wf.set_variable("lambda_env_vars", lambda_env_vars, tags="tfvar", types="str,dict")
 
-    workflow.set_variable("lambda_env_vars",
-                          lambda_env_vars,
-                          tags="tfvar",
-                          types="str,dict")
-
-    tf = TFConstructor(workflow=workflow,
+    tf = TFConstructor(workflow=wf,
                        provider="aws",
-                       execgroup_name=workflow.tf_execgroup.name,
-                       resource_name=workflow.lambda_name,
+                       execgroup_name=wf.execgroups.tf_execgroup.name,
+                       resource_name=lambda_name,
                        resource_type="aws_lambda")
 
     tf.include(values={
-        "aws_default_region": workflow.aws_default_region,
-        "function_name": workflow.lambda_name
+        "aws_default_region": aws_default_region,
+        "function_name": lambda_name
     })
 
     tf.include(maps={"id": "arn"})
@@ -124,6 +75,4 @@ def run(workflowargs):
         "arn"
     ])
 
-    workflow.tf_executor.insert(display=True, **tf.get())
-
-    return workflow.get_results()
+    wf.workflows.tf_executor.insert(display=True, **tf.get())

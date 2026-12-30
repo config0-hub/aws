@@ -36,11 +36,14 @@ class Main(newSchedWorkflow):
     def __init__(self, workflowargs):
         newSchedWorkflow.__init__(self, workflowargs)
 
+    def _declare_common_inputs(self):
+        wf = self.wf
+
         # The add-on identity run_complete and the notifier route read. Only
         # saas-api places this workflow, so they are required.
-        self.parse.add_required(key="workflow_id", types="str")
-        self.parse.add_required(key="attempt_id", types="str")
-        self.parse.add_required(key="owner_id", types="str")
+        wf.required("workflow_id", types="str")
+        wf.required("attempt_id", types="str")
+        wf.required("owner_id", types="str")
 
     def _addon_resource_id(self):
         """The addon-record id (records contract): ``md5("addon:" + key)``."""
@@ -52,20 +55,21 @@ class Main(newSchedWorkflow):
         """Emit the gitops status-producer order (`config0 gitops notify`)."""
         import shlex
 
+        wf = self.wf
         parts = [
             "config0", "gitops", "notify",
-            f"workflow_id={self.workflow.workflow_id}",
-            f"owner={self.workflow.owner_id}",
+            f"workflow_id={wf.vars.workflow_id}",
+            f"owner={wf.vars.owner_id}",
             "kind=addon_result",
             f"key={self.ADDON}",
-            f"attempt_id={self.workflow.attempt_id}",
+            f"attempt_id={wf.vars.attempt_id}",
             f"status={status}",
             f"resource_id={self._addon_resource_id()}",
         ]
         if error:
             parts.append(f"error={error}")
 
-        self.workflow.add_external_cmd(
+        wf.add_external_cmd(
             cmd=" ".join(shlex.quote(part) for part in parts),
             role="gitops/notifier/execute",
             human_description=f"AI workflows add-on {status} notifier",
@@ -73,26 +77,27 @@ class Main(newSchedWorkflow):
 
     def run_notify_success(self):
         """Write the addon record INLINE: the install's only effect."""
-        workflow = self.workflow
-        workflow.init_variables()
-        workflow.verify_variables()
+        wf = self.wf
+        self._declare_common_inputs()
+        wf.verify_variables()
 
         addon_id = self._addon_resource_id()
-        workflow.record_resource(values={
+        wf.record_resource(values={
             "_id": addon_id,
             "addon_id": addon_id,
             "resource_type": "addon",
             "provider": "config0",
             "name": self.ADDON,
             "addon": self.ADDON,
-            "attempt_id": workflow.attempt_id,
-            "workflow_id": workflow.workflow_id,
+            "attempt_id": wf.vars.attempt_id,
+            "workflow_id": wf.vars.workflow_id,
         })
         return True
 
     def run_notify_failure(self):
-        self.workflow.init_variables()
-        self.workflow.verify_variables()
+        wf = self.wf
+        self._declare_common_inputs()
+        wf.verify_variables()
         self._notify("FAILED", error="ai_workflows_install failed")
         return True
 

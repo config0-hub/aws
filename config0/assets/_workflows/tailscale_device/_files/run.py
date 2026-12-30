@@ -40,44 +40,28 @@ def _admin_client(workflow):
     return client
 
 
-def run(workflowargs):
+def run(wf):
     """Record the device that joined the tailnet when the agent server booted.
 
     The device record is newer than the server record. Destroy processes
     newer records first, so the admin client removes the device before EC2
     terminates the server.
     """
-    workflow = newWorkflow(workflowargs)
-
-    workflow.parse.add_required(key="hostname",
-                                tags="tfvar",
-                                types="str")
-
-    workflow.parse.add_optional(key="tailscale_tag",
-                                default="tag:config0",
-                                tags="tfvar",
-                                types="str")
+    hostname = wf.required("hostname", tags="tfvar", types="str")
+    wf.optional("tailscale_tag", default="tag:config0", tags="tfvar", types="str")
 
     # The input variable set saas-api references on the server's schedule;
-    # its keys arrive in workflow.inputvars.
-    workflow.parse.add_optional(key="admin_set_name",
-                                default="tailscale_admin",
-                                types="str")
+    # its keys arrive in wf.inputvars.
+    wf.optional("admin_set_name", default="tailscale_admin", types="str")
 
-    workflow.add_execgroup("config0-hub:::aws::tailscale_device",
-                           "tf_execgroup")
+    wf.add_execgroup("config0-hub:::aws::tailscale_device", "tf_execgroup")
+    wf.add_subworkflow('config0-hub:::config0_core::tf_executor')
 
-    workflow.add_subworkflow('config0-hub:::config0_core::tf_executor')
-
-    workflow.init_variables()
-    workflow.init_execgroups()
-    workflow.init_subworkflows()
-
-    tf = TFConstructor(workflow=workflow,
-                       execgroup_name=workflow.tf_execgroup.name,
+    tf = TFConstructor(workflow=wf,
+                       execgroup_name=wf.execgroups.tf_execgroup.name,
                        provider="tailscale",
-                       resource_name=workflow.hostname,
-                       ssm_obj=_admin_client(workflow),
+                       resource_name=hostname,
+                       ssm_obj=_admin_client(wf),
                        resource_type="tailscale_device")
 
     tf.include(keys=["tailscale_node_id",
@@ -86,6 +70,4 @@ def run(workflowargs):
 
     tf.output(keys=["tailscale_hostname", "tailscale_node_id"])
 
-    workflow.tf_executor.insert(display=True, **tf.get())
-
-    return workflow.get_results()
+    wf.workflows.tf_executor.insert(display=True, **tf.get())

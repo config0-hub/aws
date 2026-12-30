@@ -93,7 +93,7 @@ def _parse_tasks(raw):
     return tasks
 
 
-def run(workflowargs):
+def run(wf):
     """Bounded attempts of one or more tasks on a server that lives for this run only.
 
     1. agent_server creates the server ai-<run id>, its queue and its role,
@@ -115,89 +115,52 @@ def run(workflowargs):
     inside the run's run_timeout.
     """
 
-    workflow = newWorkflow(workflowargs)
-    workflow.archive.run_timeout = 7200
+    wf.run_timeout = 7200
 
     # The server: where it runs and what it may write.
-    workflow.parse.add_required(key="subnet_id",
-                                types="str")
+    subnet_id = wf.required("subnet_id", types="str")
 
     # On: a public address and no NAT egress check, as agent_server takes it.
-    workflow.parse.add_optional(key="public_subnet",
-                                default="false",
-                                types="bool")
-
-    workflow.parse.add_required(key="aws_default_region",
-                                types="str")
-
-    workflow.parse.add_optional(key="instance_type",
-                                types="str")
+    public_subnet = wf.optional("public_subnet", default="false", types="bool")
+    aws_default_region = wf.required("aws_default_region", types="str")
+    instance_type = wf.optional("instance_type", types="str")
 
     # A JSON list: [{"name": ..., "task": ..., "result_selector": ...,
     # "acceptance_schema": {...}}]. name is the attempt group's name and
     # task its brief 1.
-    workflow.parse.add_required(key="tasks",
-                                types="str")
-
-    workflow.parse.add_optional(key="max_attempts",
-                                default=3,
-                                types="int")
+    tasks_json = wf.required("tasks", types="str")
+    wf.optional("max_attempts", default=3, types="int")
 
     # The call, as agent_call takes it.
-    workflow.parse.add_required(key="task_schema",
-                                types="str")
-
-    workflow.parse.add_optional(key="adapter",
-                                default="claude",
-                                choices=["claude", "pi"],
-                                types="str")
-
-    workflow.parse.add_optional(key="model",
-                                types="str")
-
-    workflow.parse.add_required(key="key_set_name",
-                                types="str")
-
-    workflow.parse.add_required(key="repository_url",
-                                types="str")
+    wf.required("task_schema", types="str")
+    wf.optional("adapter", default="claude", choices=["claude", "pi"], types="str")
+    wf.optional("model", types="str")
+    key_set_name = wf.required("key_set_name", types="str")
+    wf.required("repository_url", types="str")
 
     # Empty, the daemon clones the repository's default branch.
-    workflow.parse.add_optional(key="branch",
-                                default="",
-                                types="str")
+    wf.optional("branch", default="", types="str")
 
     # The repository token's input variable set. The daemon pushes each
     # attempt's commit to the attempt branch, so the token must write.
-    workflow.parse.add_required(key="repository_credential_set_name",
-                                types="str")
-
-    workflow.parse.add_required(key="max_turns",
-                                types="int")
-
-    workflow.parse.add_required(key="max_budget_usd",
-                                types="float")
-
-    workflow.parse.add_required(key="artifact_prefix",
-                                types="str")
+    repository_credential_set_name = wf.required("repository_credential_set_name", types="str")
+    wf.required("max_turns", types="int")
+    wf.required("max_budget_usd", types="float")
+    artifact_prefix = wf.required("artifact_prefix", types="str")
 
     # P per attempt, short enough by default that three attempts, the
     # server and its removal fit this workflow's run_timeout.
-    workflow.parse.add_optional(key="phase2complete_timeout",
-                                default=1200,
-                                types="int")
+    wf.optional("phase2complete_timeout", default=1200, types="int")
 
-    workflow.add_subworkflow("config0-hub:::aws::agent_server")
-    workflow.add_subworkflow("config0-hub:::aws::agent_attempts")
-    workflow.add_subworkflow("config0-hub:::config0_core::delete_resource")
-
-    workflow.init_variables()
-    workflow.init_subworkflows()
+    wf.add_subworkflow("config0-hub:::aws::agent_server")
+    wf.add_subworkflow("config0-hub:::aws::agent_attempts")
+    wf.add_subworkflow("config0-hub:::config0_core::delete_resource")
 
     # The calls' own checks, before the server exists (agent_call repeats them).
-    _check_call(workflow)
-    tasks = _parse_tasks(workflow.tasks)
+    _check_call(wf)
+    tasks = _parse_tasks(tasks_json)
 
-    hostname = _per_run_hostname(workflow.run_id)
+    hostname = _per_run_hostname(wf.run_id)
     # agent_server names the instance role agent-server-<hostname>, and IAM caps
     # a role name at 64 characters: refused here, before the server, not in Terraform.
     role_name = f"agent-server-{hostname}"
@@ -206,37 +169,37 @@ def run(workflowargs):
                          "IAM allows at most 64, so the run id may be at most 48")
 
     # The exact named reads of the submit orders, nothing wider.
-    key_set_names = [workflow.key_set_name, workflow.repository_credential_set_name]
+    key_set_names = [key_set_name, repository_credential_set_name]
 
     server_arguments = {
         # agent_server is a Class Helper: run its server job alone, as
         # saas-api's per-job expansion would, never its notifiers.
         "jobs": ["server"],
         "hostname": hostname,
-        "subnet_id": workflow.subnet_id,
-        "public_subnet": workflow.public_subnet,
-        "aws_default_region": workflow.aws_default_region,
-        "artifact_prefix": workflow.artifact_prefix,
+        "subnet_id": subnet_id,
+        "public_subnet": public_subnet,
+        "aws_default_region": aws_default_region,
+        "artifact_prefix": artifact_prefix,
         "key_set_names": ",".join(key_set_names),
         "lifetime": "per_run",
     }
-    if workflow.get_attr("instance_type"):
-        server_arguments["instance_type"] = workflow.instance_type
+    if wf.get_attr("instance_type"):
+        server_arguments["instance_type"] = instance_type
 
-    workflow.agent_server.insert(display=True,
-                                 arguments=server_arguments,
-                                 human_description=f"Create the per-run agent server {hostname}")
+    wf.workflows.agent_server.insert(display=True,
+                                     arguments=server_arguments,
+                                     human_description=f"Create the per-run agent server {hostname}")
 
     # The submit orders need the server row, written when its order finalizes.
-    workflow.wait_all()
+    wf.wait_all()
 
-    call_arguments = {key: workflow.get_attr(key) for key in CALL_ARGUMENTS
-                      if workflow.get_attr(key) is not None}
+    call_arguments = {key: wf.get_attr(key) for key in CALL_ARGUMENTS
+                      if wf.get_attr(key) is not None}
     call_arguments["hostname"] = hostname
 
     parallel = len(tasks) > 1
     if parallel:
-        workflow.set_parallel()
+        wf.set_parallel()
 
     for entry in tasks:
         arguments = {
@@ -247,19 +210,17 @@ def run(workflowargs):
         }
         if "acceptance_schema" in entry:
             arguments["acceptance_schema"] = json.dumps(entry["acceptance_schema"])
-        workflow.agent_attempts.insert(display=True,
-                                       arguments=arguments,
-                                       human_description=f'Attempts of "{entry["name"]}" on {hostname}')
+        wf.workflows.agent_attempts.insert(display=True,
+                                           arguments=arguments,
+                                           human_description=f'Attempts of "{entry["name"]}" on {hostname}')
 
     # The removal depends on the last insert and its subtree; under the
     # parallel anchor, on the wait row over every task's subtree.
     if parallel:
-        workflow.unset_parallel()
+        wf.unset_parallel()
 
-    workflow.delete_resource.insert(display=True,
-                                    arguments={"resource_type": "server",
-                                               "hostname": hostname,
-                                               "must_exists": "true"},
-                                    human_description=f"Remove the per-run agent server {hostname}")
-
-    return workflow.get_results()
+    wf.workflows.delete_resource.insert(display=True,
+                                        arguments={"resource_type": "server",
+                                                   "hostname": hostname,
+                                                   "must_exists": "true"},
+                                        human_description=f"Remove the per-run agent server {hostname}")

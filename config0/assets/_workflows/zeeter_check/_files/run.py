@@ -192,26 +192,23 @@ reason in at most 300 characters and an empty workflows list.
 """ + WORKFLOWS
 
 
-def run(workflowargs):
-    workflow = newWorkflow(workflowargs)
-    workflow.parse.add_required(key="attempt_group_id", types="str")
-    workflow.parse.add_required(key="attempt", types="int")
-    workflow.parse.add_required(key="task_name", types="str")
-    workflow.parse.add_required(key="check_name", types="str")
-    workflow.parse.add_required(key="hostname", types="str")
-    workflow.parse.add_required(key="artifact_prefix", types="str")
-    workflow.parse.add_required(key="repository_url", types="str")
-    workflow.parse.add_required(key="repository_credential_set_name", types="str")
-    workflow.add_subworkflow("config0-hub:::aws::check_browser")
-    workflow.init_variables()
-    workflow.init_subworkflows()
+def run(wf):
+    attempt_group_id = wf.required("attempt_group_id", types="str")
+    attempt = wf.required("attempt", types="int")
+    task_name = wf.required("task_name", types="str")
+    check_name = wf.required("check_name", types="str")
+    hostname = wf.required("hostname", types="str")
+    artifact_prefix = wf.required("artifact_prefix", types="str")
+    repository_url = wf.required("repository_url", types="str")
+    repository_credential_set_name = wf.required("repository_credential_set_name", types="str")
+
+    wf.add_subworkflow("config0-hub:::aws::check_browser")
 
     workflows = yaml.safe_load(WORKFLOWS)["test_workflows"]
-    workflow.check_browser.insert(display=True, arguments={
-        "attempt_group_id": workflow.attempt_group_id, "attempt": workflow.attempt,
-        "task_name": workflow.task_name, "check_name": workflow.check_name,
-        "hostname": workflow.hostname, "artifact_prefix": workflow.artifact_prefix,
-        "repository_url": workflow.repository_url, "repository_credential_set_name": workflow.repository_credential_set_name,
+    wf.workflows.check_browser.insert(display=True, arguments={
+        "attempt_group_id": attempt_group_id, "attempt": attempt,
+        "task_name": task_name, "check_name": check_name,
+        "hostname": hostname, "artifact_prefix": artifact_prefix,
+        "repository_url": repository_url, "repository_credential_set_name": repository_credential_set_name,
         "browser_task": TASK, "workflow_steps": json.dumps({k: v["num_substeps"] for k, v in workflows.items()}),
     }, human_description="Run the trial workflows in Chromium")
-    return workflow.get_results()

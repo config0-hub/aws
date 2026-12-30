@@ -54,88 +54,49 @@ def _drop_user(workflow, db_user):
     workflow.wait_all()
 
 
-def run(workflowargs):
-
-    workflow = newWorkflow(workflowargs)
-
+def run(wf):
     # The generic callback_delete arguments.
-    workflow.parse.add_required(key="parallel_ids",
-                                default="null")
-
-    workflow.parse.add_required(key="sequential_ids",
-                                default="null")
-
-    workflow.parse.add_required(key="keep_resources",
-                                default="null")
-
-    workflow.parse.add_optional(key="parallel",
-                                default="true")
+    parallel_ids = wf.required("parallel_ids", default="null")
+    sequential_ids = wf.required("sequential_ids", default="null")
+    keep_resources = wf.required("keep_resources", default="null")
+    parallel = wf.optional("parallel", default="true")
 
     # A removal whose drop cannot log on (the database, the host or the
     # secret is gone) passes keep_database_user: no drop order, and the user
     # stays.
-    workflow.parse.add_optional(key="keep_database_user",
-                                types="bool",
-                                default="false")
+    keep_database_user = wf.optional("keep_database_user", types="bool", default="false")
 
     # The grant's persistent arguments the drop needs.
-    workflow.parse.add_required(key="grant_id",
-                                types="str")
-
-    workflow.parse.add_required(key="level",
-                                types="str",
-                                choices=["connect", "read_only", "read_write"])
-
-    workflow.parse.add_required(key="db_engine",
-                                types="str",
-                                choices=["postgres", "mysql", "mariadb"])
-
-    workflow.parse.add_required(key="db_endpoint",
-                                types="str")
-
-    workflow.parse.add_required(key="db_port",
-                                types="str")
-
-    workflow.parse.add_required(key="db_name",
-                                types="str")
-
-    workflow.parse.add_required(key="host",
-                                types="str")
-
-    workflow.parse.add_required(key="install_name",
-                                types="str")
+    grant_id = wf.required("grant_id", types="str")
+    wf.required("level", types="str", choices=["connect", "read_only", "read_write"])
+    wf.required("db_engine", types="str", choices=["postgres", "mysql", "mariadb"])
+    db_endpoint = wf.required("db_endpoint", types="str")
+    wf.required("db_port", types="str")
+    wf.required("db_name", types="str")
+    wf.required("host", types="str")
+    wf.required("install_name", types="str")
 
     # The secret that holds the database's admin login. Read only by a
     # removal that drops the user, so keep_database_user works without it.
-    workflow.parse.add_optional(key="master_user_secret_arn",
-                                types="str",
-                                default=None)
+    wf.optional("master_user_secret_arn", types="str", default=None)
 
-    workflow.add_hostgroups("config0-hub:::aws::rds-access-user",
-                            "db_user_group")
+    wf.add_hostgroups("config0-hub:::aws::rds-access-user", "db_user_group")
+    wf.add_subworkflow("config0-hub:::config0_core::callback_delete")
 
-    workflow.add_subworkflow("config0-hub:::config0_core::callback_delete")
+    if len(parallel_ids) != 1:
+        raise ValueError(f"parallel_ids must name the one grant schedule, got {parallel_ids}")
 
-    workflow.init_variables()
-    workflow.init_hostgroups()
-    workflow.init_subworkflows()
+    db_user = f"c0_{grant_id[:16]}"
 
-    if len(workflow.parallel_ids) != 1:
-        raise ValueError(f"parallel_ids must name the one grant schedule, got {workflow.parallel_ids}")
-
-    db_user = f"c0_{workflow.grant_id[:16]}"
-
-    if workflow.keep_database_user:
-        workflow.logger.warning(f"keep_database_user: database user {db_user} stays on "
-                                f"{workflow.db_endpoint}; no drop order is placed")
+    if keep_database_user:
+        wf.logger.warning(f"keep_database_user: database user {db_user} stays on "
+                          f"{db_endpoint}; no drop order is placed")
     else:
-        _drop_user(workflow, db_user)
+        _drop_user(wf, db_user)
 
-    workflow.callback_delete.insert(display=None, arguments={
-        "parallel_ids": workflow.parallel_ids,
-        "sequential_ids": workflow.sequential_ids,
-        "keep_resources": workflow.keep_resources,
-        "parallel": workflow.parallel,
+    wf.workflows.callback_delete.insert(display=None, arguments={
+        "parallel_ids": parallel_ids,
+        "sequential_ids": sequential_ids,
+        "keep_resources": keep_resources,
+        "parallel": parallel,
     })
-
-    return workflow.get_results()

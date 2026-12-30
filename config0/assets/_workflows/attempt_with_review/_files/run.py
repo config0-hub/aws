@@ -84,14 +84,14 @@ def _with_summary(workflow):
     return {key: json.dumps(schema) for key, schema in schemas.items()}
 
 
-def _insert_checks(workflow, attempt, checks):
+def _insert_checks(wf, attempt, checks):
     """Only declared subworkflows can be selected: scan locks each literal address."""
     if not isinstance(checks, list):
         raise ValueError("checks must be a JSON list of check workflows")
     if not checks:
         return []
-    children = {entry["asset"]: getattr(workflow, label)
-                for label, entry in workflow.get_subworkflow_catalogue().items()
+    children = {entry["asset"]: wf.workflows[label]
+                for label, entry in wf.get_subworkflow_catalogue().items()
                 if label not in ("agent_call", "agent_ask")}
     names = []
     build = "config0-hub:::aws::check_build"
@@ -110,15 +110,15 @@ def _insert_checks(workflow, attempt, checks):
         if not isinstance(arguments, dict) or arguments.keys() & {*attempt, "task_name", "check_name"}:
             raise ValueError(f"check {name!r}: arguments must be an object without attempt, task or check identity")
         if child == build:
-            arguments = {**arguments, "repository_url": workflow.repository_url,
-                         "repository_credential_set_name": workflow.repository_credential_set_name}
+            arguments = {**arguments, "repository_url": wf.vars.repository_url,
+                         "repository_credential_set_name": wf.vars.repository_credential_set_name}
         children[child].insert(display=True,
-                               arguments={**arguments, **attempt, "task_name": workflow.task_name, "check_name": name},
-                               human_description=f"Check {name} of attempt {workflow.attempt}")
+                               arguments={**arguments, **attempt, "task_name": wf.vars.task_name, "check_name": name},
+                               human_description=f"Check {name} of attempt {wf.vars.attempt}")
     return names
 
 
-def run(workflowargs):
+def run(wf):
     """Layer 2, one attempt with review (provisional, design J): work, review, ask.
 
     The body runs when this workflow's exec order fires, at the attempt's turn,
@@ -173,232 +173,168 @@ def run(workflowargs):
     call and puts the original task and every text a person sent on the row.
 
     The workflow that creates the attempt group must call
-    workflow.run_store.set(["work_task", task_name], public_task)
+    wf.run_store.set(["work_task", task_name], public_task)
     before inserting attempt_with_review. Save the original request without
     private builder instructions. Save those at
     ["builder_instructions", task_name], or a later attempt does not get
     them. ai_task saves the original request for you.
     """
 
-    workflow = newWorkflow(workflowargs)
-
     # The attempt_groups row's _id and this attempt's number.
-    workflow.parse.add_required(key="attempt_group_id",
-                                types="str")
-
-    workflow.parse.add_required(key="attempt",
-                                types="int")
+    attempt_group_id = wf.required("attempt_group_id", types="str")
+    attempt_number = wf.required("attempt", types="int")
 
     # The task's name: each call's agent_result row is named after it.
-    workflow.parse.add_required(key="task_name",
-                                types="str")
+    task_name = wf.required("task_name", types="str")
 
     # The work call, as agent_call takes it.
-    workflow.parse.add_required(key="task_schema",
-                                types="str")
-
-    workflow.parse.add_optional(key="acceptance_schema",
-                                types="str")
-
-    workflow.parse.add_optional(key="adapter",
-                                default="claude",
-                                choices=["claude", "pi"],
-                                types="str")
-
-    workflow.parse.add_optional(key="model",
-                                types="str")
-
-    workflow.parse.add_required(key="key_set_name",
-                                types="str")
-
-    workflow.parse.add_required(key="repository_url",
-                                types="str")
+    wf.required("task_schema", types="str")
+    wf.optional("acceptance_schema", types="str")
+    wf.optional("adapter", default="claude", choices=["claude", "pi"], types="str")
+    wf.optional("model", types="str")
+    wf.required("key_set_name", types="str")
+    wf.required("repository_url", types="str")
 
     # Empty, the daemon clones the repository's default branch.
-    workflow.parse.add_optional(key="branch",
-                                default="",
-                                types="str")
-
-    workflow.parse.add_optional(key="repository_credential_set_name",
-                                types="str")
-
-    workflow.parse.add_required(key="max_turns",
-                                types="int")
-
-    workflow.parse.add_required(key="max_budget_usd",
-                                types="float")
-
-    workflow.parse.add_optional(key="hostname",
-                                types="str")
-
-    workflow.parse.add_optional(key="server_labels",
-                                types="str")
-
-    workflow.parse.add_optional(key="server_id",
-                                types="str")
-
-    workflow.parse.add_required(key="artifact_prefix",
-                                types="str")
-
-    workflow.parse.add_optional(key="phase2complete_timeout",
-                                default=1200,
-                                types="int")
+    wf.optional("branch", default="", types="str")
+    wf.optional("repository_credential_set_name", types="str")
+    wf.required("max_turns", types="int")
+    wf.required("max_budget_usd", types="float")
+    wf.optional("hostname", types="str")
+    wf.optional("server_labels", types="str")
+    wf.optional("server_id", types="str")
+    wf.required("artifact_prefix", types="str")
+    wf.optional("phase2complete_timeout", default=1200, types="int")
 
     # The reviewing model and its own key. Unset key: no review.
-    workflow.parse.add_optional(key="review_adapter",
-                                default="claude",
-                                choices=["claude", "pi"],
-                                types="str")
-
-    workflow.parse.add_optional(key="review_model",
-                                types="str")
-
-    workflow.parse.add_optional(key="review_max_budget_usd",
-                                types="float")
-
-    workflow.parse.add_optional(key="review_key_set_name",
-                                types="str")
+    review_adapter = wf.optional("review_adapter", default="claude", choices=["claude", "pi"], types="str")
+    review_model = wf.optional("review_model", types="str")
+    review_max_budget_usd = wf.optional("review_max_budget_usd", types="float")
+    review_key_set_name = wf.optional("review_key_set_name", types="str")
 
     # Unset: REVIEW_TASK_SCHEMA, an integer score 0 to 10 and findings.
-    workflow.parse.add_optional(key="review_task_schema",
-                                types="str")
+    wf.optional("review_task_schema", types="str")
 
     # The ask order's arguments.
-    workflow.parse.add_optional(key="threshold",
-                                default=7,
-                                types="int")
-
-    workflow.parse.add_optional(key="interactive",
-                                default="no",
-                                choices=["yes", "no"],
-                                types="str")
-
-    workflow.parse.add_optional(key="answer_wait_seconds",
-                                default=28800,
-                                types="int")
-
-    workflow.parse.add_optional(key="checks",
-                                types="str")
+    threshold = wf.optional("threshold", default=7, types="int")
+    interactive = wf.optional("interactive", default="no", choices=["yes", "no"], types="str")
+    answer_wait_seconds = wf.optional("answer_wait_seconds", default=28800, types="int")
+    checks_json = wf.optional("checks", types="str")
 
     # The author's judges, a JSON list of {"area", "task"} objects with an
     # optional "task_schema" object; ai_task checks it. Unset: no judges.
-    workflow.parse.add_optional(key="judges",
-                                types="str")
+    judges_json = wf.optional("judges", types="str")
 
     # The final judge's prompt, the author's; it sets the pass rules.
-    workflow.parse.add_optional(key="final_judge_task",
-                                types="str")
+    final_judge_task = wf.optional("final_judge_task", types="str")
 
-    workflow.add_subworkflow("config0-hub:::aws::agent_call")
-    workflow.add_subworkflow("config0-hub:::aws::agent_ask")
+    wf.add_subworkflow("config0-hub:::aws::agent_call")
+    wf.add_subworkflow("config0-hub:::aws::agent_ask")
     # Declare each selectable check here so scan can pin its version.
-    workflow.add_subworkflow("config0-hub:::aws::check_attempt_change")
-    workflow.add_subworkflow("config0-hub:::aws::check_app_code")
-    workflow.add_subworkflow("config0-hub:::aws::zeeter_check")
-    workflow.add_subworkflow("config0-hub:::aws::check_browser")
-    workflow.add_subworkflow("config0-hub:::aws::check_build")
-    workflow.add_script("config0-hub:::aws::record-ai-attempt", "record")
-    workflow.add_script("config0-hub:::aws::rebuild-ai-brief", "rebuild")
+    wf.add_subworkflow("config0-hub:::aws::check_attempt_change")
+    wf.add_subworkflow("config0-hub:::aws::check_app_code")
+    wf.add_subworkflow("config0-hub:::aws::zeeter_check")
+    wf.add_subworkflow("config0-hub:::aws::check_browser")
+    wf.add_subworkflow("config0-hub:::aws::check_build")
+    wf.add_script("config0-hub:::aws::record-ai-attempt", "record")
+    wf.add_script("config0-hub:::aws::rebuild-ai-brief", "rebuild")
 
-    workflow.init_variables()
-    workflow.init_subworkflows()
-    workflow.init_scripts()
-
-    judges = json.loads(workflow.judges) if workflow.get_attr("judges") else []
-    checks = json.loads(workflow.checks) if workflow.get_attr("checks") else []
-    path = ["work_task", workflow.task_name]
-    if not workflow.run_store.get(path):
+    judges = json.loads(judges_json) if wf.get_attr("judges") else []
+    checks = json.loads(checks_json) if wf.get_attr("checks") else []
+    path = ["work_task", task_name]
+    if not wf.run_store.get(path):
         raise ValueError(
-            f"In the workflow that creates the attempt group, call workflow.run_store.set({json.dumps(path)}, public_task) "
+            f"In the workflow that creates the attempt group, call wf.run_store.set({json.dumps(path)}, public_task) "
             "before inserting attempt_with_review. Save the original request without private builder instructions."
         )
 
-    attempt = {"attempt_group_id": workflow.attempt_group_id, "attempt": workflow.attempt}
+    attempt = {"attempt_group_id": attempt_group_id, "attempt": attempt_number}
 
-    if workflow.attempt > 1:
-        previous = workflow.attempt - 1
-        group = workflow.get_resource(match={"_id": workflow.attempt_group_id}, must_be_one=True, overlay_tfstate=False)[0]
+    if attempt_number > 1:
+        previous = attempt_number - 1
+        group = wf.get_resource(match={"_id": attempt_group_id}, must_be_one=True, overlay_tfstate=False)[0]
         answer = next((entry.get("answer") for entry in group["attempts"] if entry["attempt"] == previous), None)
         if answer and answer["kind"] == "brief":
-            workflow.run_store.set(["iterations", workflow.task_name, previous, "person"], answer["text"])
-            if workflow.get_attr("review_key_set_name") and not (judges or checks):
+            wf.run_store.set(["iterations", task_name, previous, "person"], answer["text"])
+            if wf.get_attr("review_key_set_name") and not (judges or checks):
                 # A second pass writes the same brief.
-                workflow.rebuild.run(display=True, timeout=120, retries=2, **attempt,
-                                     human_description=f"Add the person's text to the task of attempt {workflow.attempt}",
-                                     env_vars={"AI_GROUP": workflow.attempt_group_id, "AI_TASK": workflow.task_name,
-                                               "AI_ATTEMPT": str(workflow.attempt)})
+                wf.scripts.rebuild.run(display=True, timeout=120, retries=2, **attempt,
+                                       human_description=f"Add the person's text to the task of attempt {attempt_number}",
+                                       env_vars={"AI_GROUP": attempt_group_id, "AI_TASK": task_name,
+                                                 "AI_ATTEMPT": str(attempt_number)})
 
-    work = {key: workflow.get_attr(key) for key in CALL_ARGUMENTS if workflow.get_attr(key) is not None}
-    work.update(_with_summary(workflow))
-    workflow.agent_call.insert(display=True,
-                               arguments={**work, **attempt,
-                                          "call": "work",
-                                          # Strings: a bare YAML yes would arrive as a boolean.
-                                          "writes_evaluated": "no",
-                                          "task_name": workflow.task_name,
-                                          "call_name": f"{workflow.task_name}-{workflow.attempt}"},
-                               human_description=f"Work of attempt {workflow.attempt}")
+    work = {key: wf.get_attr(key) for key in CALL_ARGUMENTS if wf.get_attr(key) is not None}
+    work.update(_with_summary(wf))
+    wf.workflows.agent_call.insert(display=True,
+                                   arguments={**work, **attempt,
+                                              "call": "work",
+                                              # Strings: a bare YAML yes would arrive as a boolean.
+                                              "writes_evaluated": "no",
+                                              "task_name": task_name,
+                                              "call_name": f"{task_name}-{attempt_number}"},
+                                   human_description=f"Work of attempt {attempt_number}")
 
-    check_names = _insert_checks(workflow, attempt, checks)
-    if (check_names or judges) and not (workflow.get_attr("review_key_set_name") and workflow.get_attr("final_judge_task")):
+    check_names = _insert_checks(wf, attempt, checks)
+    if (check_names or judges) and not (wf.get_attr("review_key_set_name") and wf.get_attr("final_judge_task")):
         raise ValueError("checks and judges need review_key_set_name and final_judge_task")
 
-    reviewed = bool(workflow.get_attr("review_key_set_name"))
+    reviewed = bool(wf.get_attr("review_key_set_name"))
     if reviewed:
-        review = {key: workflow.get_attr(key) for key in SHARED_ARGUMENTS if workflow.get_attr(key) is not None}
-        review.update(adapter=workflow.review_adapter,
-                      key_set_name=workflow.review_key_set_name,
-                      task_schema=workflow.get_attr("review_task_schema") or json.dumps(REVIEW_TASK_SCHEMA))
-        if workflow.get_attr("review_model"):
-            review["model"] = workflow.review_model
-        if workflow.get_attr("review_max_budget_usd") is not None:
-            review["max_budget_usd"] = workflow.review_max_budget_usd
+        review = {key: wf.get_attr(key) for key in SHARED_ARGUMENTS if wf.get_attr(key) is not None}
+        review.update(adapter=review_adapter,
+                      key_set_name=review_key_set_name,
+                      task_schema=wf.get_attr("review_task_schema") or json.dumps(REVIEW_TASK_SCHEMA))
+        if wf.get_attr("review_model"):
+            review["model"] = review_model
+        if wf.get_attr("review_max_budget_usd") is not None:
+            review["max_budget_usd"] = review_max_budget_usd
 
     if check_names:
         review["check_names"] = json.dumps(check_names)
     if judges:
         # The judges wait for the anchor alone, so they start together. The
         # anchor and the wait row are this attempt's orders too.
-        workflow.set_parallel(attempt_group_id=workflow.attempt_group_id, attempt=workflow.attempt)
+        wf.set_parallel(attempt_group_id=attempt_group_id, attempt=attempt_number)
         for judge in judges:
-            workflow.agent_call.insert(display=True,
-                                       arguments={**review, **attempt,
-                                                  "task_schema": json.dumps(judge.get("task_schema", REVIEW_TASK_SCHEMA)),
-                                                  "call": "judge",
-                                                  "writes_evaluated": "no",
-                                                  "call_name": f"{workflow.task_name}-{workflow.attempt}-judge-{judge['area']}",
-                                                  "task": judge["task"],
-                                                  "task_name": workflow.task_name,
-                                                  "area": judge["area"]},
-                                       human_description=f"Judge {judge['area']} of attempt {workflow.attempt}")
+            wf.workflows.agent_call.insert(display=True,
+                                           arguments={**review, **attempt,
+                                                      "task_schema": json.dumps(judge.get("task_schema", REVIEW_TASK_SCHEMA)),
+                                                      "call": "judge",
+                                                      "writes_evaluated": "no",
+                                                      "call_name": f"{task_name}-{attempt_number}-judge-{judge['area']}",
+                                                      "task": judge["task"],
+                                                      "task_name": task_name,
+                                                      "area": judge["area"]},
+                                           human_description=f"Judge {judge['area']} of attempt {attempt_number}")
         # The wait row: the final judge runs after every judge's evaluation order.
-        workflow.unset_parallel()
+        wf.unset_parallel()
     if judges or check_names:
-        review.update(task=workflow.final_judge_task, task_name=workflow.task_name,
+        review.update(task=final_judge_task, task_name=task_name,
                       judge_areas=json.dumps([judge["area"] for judge in judges]))
         if any(check["workflow"] in APP_CHECKS for check in checks):
             review["task"] += APP_CHECK_RULE
 
     if reviewed:
-        workflow.agent_call.insert(display=True,
-                                   arguments={**review, **attempt,
-                                              "call": "review",
-                                              "writes_evaluated": "no",
-                                              "call_name": f"{workflow.task_name}-{workflow.attempt}-review"},
-                                   human_description=f"{'Final judge' if judges else 'Review'} of attempt {workflow.attempt}")
+        wf.workflows.agent_call.insert(display=True,
+                                       arguments={**review, **attempt,
+                                                  "call": "review",
+                                                  "writes_evaluated": "no",
+                                                  "call_name": f"{task_name}-{attempt_number}-review"},
+                                       human_description=f"{'Final judge' if judges else 'Review'} of attempt {attempt_number}")
 
     # Before the ask order: when that order ends the task, nothing after it in the attempt runs.
-    workflow.record.run(display=True, timeout=120, retries=2, **attempt,
-                        human_description=f"Record what attempt {workflow.attempt} did", env_vars={
-           "AI_GROUP": workflow.attempt_group_id,
-           "AI_ENTRY_PATH": json.dumps(["iterations", workflow.task_name, workflow.attempt, "turn"]),
-       })
+    wf.scripts.record.run(
+        display=True, timeout=120, retries=2, **attempt,
+        human_description=f"Record what attempt {attempt_number} did",
+        env_vars={
+            "AI_GROUP": attempt_group_id,
+            "AI_ENTRY_PATH": json.dumps(["iterations", task_name, attempt_number, "turn"]),
+        },
+    )
 
-    ask = {**attempt, "interactive": workflow.interactive, "answer_wait_seconds": workflow.answer_wait_seconds}
+    ask = {**attempt, "interactive": interactive, "answer_wait_seconds": answer_wait_seconds}
     if reviewed:
-        ask["threshold"] = workflow.threshold
-    workflow.agent_ask.insert(display=True,
-                              arguments=ask,
-                              human_description=f"Decide attempt {workflow.attempt}")
-
-    return workflow.get_results()
+        ask["threshold"] = threshold
+    wf.workflows.agent_ask.insert(display=True,
+                                  arguments=ask,
+                                  human_description=f"Decide attempt {attempt_number}")

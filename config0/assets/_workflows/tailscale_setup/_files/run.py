@@ -42,45 +42,36 @@ class Main(newSchedWorkflow):
     def __init__(self, workflowargs):
         newSchedWorkflow.__init__(self, workflowargs)
 
-        # The input variable set saas-api references on the add-on schedule;
-        # its keys arrive in workflow.inputvars. Recorded on the tailnet row.
-        self.parse.add_optional(key="admin_set_name",
-                                default="tailscale_admin",
-                                types="str")
-
-        # The set a Tailscale server's instance role reads at boot. Recorded
-        # on the tailnet row only; this workflow never reads it.
-        self.parse.add_optional(key="join_set_name",
-                                default="tailscale_join",
-                                types="str")
-
-        self.parse.add_optional(key="tailscale_tag",
-                                default="tag:config0",
-                                tags="tfvar",
-                                types="str")
-
-        # The OS login the policy's ssh accept rule must name.
-        self.parse.add_optional(key="ssh_login",
-                                default="ubuntu",
-                                tags="tfvar",
-                                types="str")
-
-        self.parse.add_optional(key="stateful_id",
-                                default="_random")
-
-        # The add-on identity run_complete and the notifier route read. Only
-        # saas-api places this workflow, so they are required.
-        self.parse.add_required(key="workflow_id", types="str")
-        self.parse.add_required(key="attempt_id", types="str")
-        self.parse.add_required(key="owner_id", types="str")
-
         self.workflow.add_execgroup("config0-hub:::aws::tailscale_setup",
                                     "tf_execgroup")
 
         self.workflow.add_subworkflow('config0-hub:::config0_core::tf_executor')
 
-        self.workflow.init_execgroups()
-        self.workflow.init_subworkflows()
+    def _declare_common_inputs(self):
+        wf = self.wf
+
+        # The input variable set saas-api references on the add-on schedule;
+        # its keys arrive in wf.inputvars. Recorded on the tailnet row.
+        wf.optional("admin_set_name", default="tailscale_admin", types="str")
+
+        # The set a Tailscale server's instance role reads at boot. Recorded
+        # on the tailnet row only; this workflow never reads it.
+        wf.optional("join_set_name", default="tailscale_join", types="str")
+
+        wf.optional("tailscale_tag", default="tag:config0", tags="tfvar", types="str")
+
+        # The OS login the policy's ssh accept rule must name.
+        wf.optional("ssh_login", default="ubuntu", tags="tfvar", types="str")
+
+        # A single evaluation can run several jobs. Generate the default only once.
+        if not hasattr(wf.vars, "stateful_id"):
+            wf.optional("stateful_id", default="_random")
+
+        # The add-on identity run_complete and the notifier route read. Only
+        # saas-api places this workflow, so they are required.
+        wf.required("workflow_id", types="str")
+        wf.required("attempt_id", types="str")
+        wf.required("owner_id", types="str")
 
     def _addon_resource_id(self):
         """The addon-record id (records contract): ``md5("addon:" + key)``."""
@@ -89,31 +80,31 @@ class Main(newSchedWorkflow):
         return hashlib.md5(f"addon:{self.ADDON}".encode()).hexdigest()
 
     def _admin_client(self):
-        """The admin OAuth client from workflow.inputvars, values decoded.
+        """The admin OAuth client from wf.inputvars, values decoded.
 
         Input variable values are entered base64. A missing key fails loud
         naming the key and the set, never a value.
         """
         import base64
 
+        wf = self.wf
         client = {}
         for key in self.ADMIN_KEYS:
-            value = self.workflow.inputvars.get(key)
+            value = wf.inputvars.get(key)
             if not value:
                 raise ValueError(
-                    f"input variable set {self.workflow.admin_set_name} has no {key}"
+                    f"input variable set {wf.vars.admin_set_name} has no {key}"
                 )
             client[key] = base64.b64decode(value, validate=True).decode()
         return client
 
     def run_install(self):
-        workflow = self.workflow
+        wf = self.wf
+        self._declare_common_inputs()
+        wf.verify_variables()
 
-        workflow.init_variables()
-        workflow.verify_variables()
-
-        tf = TFConstructor(workflow=workflow,
-                           execgroup_name=workflow.tf_execgroup.name,
+        tf = TFConstructor(workflow=wf,
+                           execgroup_name=wf.execgroups.tf_execgroup.name,
                            provider="tailscale",
                            resource_name=self.ADDON,
                            ssm_obj=self._admin_client(),
@@ -123,7 +114,7 @@ class Main(newSchedWorkflow):
         tf.include(keys=["tailscale_tag"])
         tf.output(keys=["tailscale_tag"])
 
-        workflow.tf_executor.insert(display=True, **tf.get())
+        wf.workflows.tf_executor.insert(display=True, **tf.get())
 
         return True
 
@@ -131,19 +122,20 @@ class Main(newSchedWorkflow):
         """Emit the gitops status-producer order (`config0 gitops notify`)."""
         import shlex
 
+        wf = self.wf
         parts = [
             "config0", "gitops", "notify",
-            f"workflow_id={self.workflow.workflow_id}",
-            f"owner={self.workflow.owner_id}",
+            f"workflow_id={wf.vars.workflow_id}",
+            f"owner={wf.vars.owner_id}",
             "kind=addon_result",
             f"key={self.ADDON}",
-            f"attempt_id={self.workflow.attempt_id}",
+            f"attempt_id={wf.vars.attempt_id}",
             f"status={status}",
             f"resource_id={self._addon_resource_id()}",
             f"error={error}",
         ]
 
-        self.workflow.add_external_cmd(
+        wf.add_external_cmd(
             cmd=" ".join(shlex.quote(part) for part in parts),
             role="gitops/notifier/execute",
             human_description=f"Tailscale add-on {status} notifier",
@@ -160,17 +152,17 @@ class Main(newSchedWorkflow):
         """
         import hashlib
 
-        workflow = self.workflow
-        workflow.init_variables()
-        workflow.verify_variables()
+        wf = self.wf
+        self._declare_common_inputs()
+        wf.verify_variables()
 
-        checked = workflow.get_resource(resource_type="tailscale_setup",
-                                        ref_schedule_id=workflow.schedule_id,
-                                        must_be_one=True,
-                                        overlay_tfstate=False)[0]
+        checked = wf.get_resource(resource_type="tailscale_setup",
+                                  ref_schedule_id=wf.schedule_id,
+                                  must_be_one=True,
+                                  overlay_tfstate=False)[0]
 
         addon_id = self._addon_resource_id()
-        workflow.record_resource(values={
+        wf.record_resource(values={
             "_id": hashlib.md5(
                 f"addon_resource:{addon_id}:tailnet:{self.ADDON}".encode()
             ).hexdigest(),
@@ -180,24 +172,25 @@ class Main(newSchedWorkflow):
             "addon": self.ADDON,
             "addon_id": addon_id,
             "tailscale_tag": checked["tailscale_tag"],
-            "admin_set_name": workflow.admin_set_name,
-            "join_set_name": workflow.join_set_name,
+            "admin_set_name": wf.vars.admin_set_name,
+            "join_set_name": wf.vars.join_set_name,
         })
-        workflow.record_resource(values={
+        wf.record_resource(values={
             "_id": addon_id,
             "addon_id": addon_id,
             "resource_type": "addon",
             "provider": "tailscale",
             "name": self.ADDON,
             "addon": self.ADDON,
-            "attempt_id": workflow.attempt_id,
-            "workflow_id": workflow.workflow_id,
+            "attempt_id": wf.vars.attempt_id,
+            "workflow_id": wf.vars.workflow_id,
         })
         return True
 
     def run_notify_failure(self):
-        self.workflow.init_variables()
-        self.workflow.verify_variables()
+        wf = self.wf
+        self._declare_common_inputs()
+        wf.verify_variables()
         self._notify("FAILED", error="tailscale_setup failed")
         return True
 

@@ -48,98 +48,56 @@ def _check_grant(workflow):
                          f'"{workflow.user_group_id}"')
 
 
-def run(workflowargs):
+def run(wf):
     """Grant access through an IAM-authenticated user in the existing cache group."""
-    workflow = newWorkflow(workflowargs)
-
-    workflow.parse.add_required(key="grant_id",
-                                tags="tfvar",
-                                types="str")
-
-    workflow.parse.add_required(key="grantee_owner_id",
-                                tags="tfvar",
-                                types="str")
+    grant_id = wf.required("grant_id", tags="tfvar", types="str")
+    grantee_owner_id = wf.required("grantee_owner_id", tags="tfvar", types="str")
 
     # Both levels allow Connect. The access string controls cache commands.
-    workflow.parse.add_required(key="level",
-                                tags="tfvar",
-                                types="str",
-                                choices=["read", "read_write"])
-
-    workflow.parse.add_required(key="end_time",
-                                tags="tfvar",
-                                types="str")
+    level = wf.required("level", tags="tfvar", types="str", choices=["read", "read_write"])
+    end_time = wf.required("end_time", tags="tfvar", types="str")
 
     # Use the replication group ID or the serverless cache name.
-    workflow.parse.add_required(key="cache_name",
-                                tags="tfvar",
-                                types="str")
+    cache_name = wf.required("cache_name", tags="tfvar", types="str")
+    cache_type = wf.required("cache_type", tags="tfvar", types="str", choices=["replication_group", "serverless"])
+    user_group_id = wf.required("user_group_id", tags="tfvar", types="str")
+    wf.required("engine", tags="tfvar", types="str", choices=["redis", "valkey"])
+    aws_default_region = wf.required("aws_default_region", tags="tfvar,db,resource,tf_exec_env", types="str")
+    aws_account_id = wf.required("aws_account_id", tags="tfvar", types="str")
 
-    workflow.parse.add_required(key="cache_type",
-                                tags="tfvar",
-                                types="str",
-                                choices=["replication_group", "serverless"])
+    wf.add_execgroup("config0-hub:::aws::elasticache-access", "tf_execgroup")
+    wf.add_subworkflow("config0-hub:::config0_core::tf_executor")
 
-    workflow.parse.add_required(key="user_group_id",
-                                tags="tfvar",
-                                types="str")
+    _check_grant(wf)
+    wf.vars.timeout = 600
+    wf.verify_variables()
 
-    workflow.parse.add_required(key="engine",
-                                tags="tfvar",
-                                types="str",
-                                choices=["redis", "valkey"])
-
-    workflow.parse.add_required(key="aws_default_region",
-                                tags="tfvar,db,resource,tf_exec_env",
-                                types="str")
-
-    workflow.parse.add_required(key="aws_account_id",
-                                tags="tfvar",
-                                types="str")
-
-    workflow.add_execgroup("config0-hub:::aws::elasticache-access",
-                           "tf_execgroup")
-
-    workflow.add_subworkflow("config0-hub:::config0_core::tf_executor")
-
-    workflow.init_variables()
-    workflow.init_execgroups()
-    workflow.init_subworkflows()
-
-    _check_grant(workflow)
-
-    workflow.set_variable("timeout", 600)
-
-    workflow.verify_variables()
-
-    role_name = f"config0-access-{workflow.grant_id}"
+    role_name = f"config0-access-{grant_id}"
     # Match the 19-character ID in access_policy. CreateUser forbids underscores.
-    cache_user_id = f"c0-{workflow.grant_id[:16]}"
+    cache_user_id = f"c0-{grant_id[:16]}"
 
-    tf = TFConstructor(workflow=workflow,
+    tf = TFConstructor(workflow=wf,
                        provider="aws",
-                       execgroup_name=workflow.tf_execgroup.name,
+                       execgroup_name=wf.execgroups.tf_execgroup.name,
                        resource_name=role_name,
                        resource_type="access_grant")
 
     tf.include(values={
-        "grant_id": workflow.grant_id,
-        "grantee_owner_id": workflow.grantee_owner_id,
-        "level": workflow.level,
-        "end_time": workflow.end_time,
+        "grant_id": grant_id,
+        "grantee_owner_id": grantee_owner_id,
+        "level": level,
+        "end_time": end_time,
         "role_name": role_name,
-        "role_arn": f"arn:aws:iam::{workflow.aws_account_id}:role/{role_name}",
+        "role_arn": f"arn:aws:iam::{aws_account_id}:role/{role_name}",
         "target_kind": TARGET_KIND,
-        "target_name": workflow.cache_name,
-        "cache_name": workflow.cache_name,
-        "cache_type": workflow.cache_type,
-        "user_group_id": workflow.user_group_id,
+        "target_name": cache_name,
+        "cache_name": cache_name,
+        "cache_type": cache_type,
+        "user_group_id": user_group_id,
         "cache_user_id": cache_user_id,
-        "aws_account_id": workflow.aws_account_id,
-        "region": workflow.aws_default_region,
-        "workflow_fqn": workflow.workflowargs["workflow"],
+        "aws_account_id": aws_account_id,
+        "region": aws_default_region,
+        "workflow_fqn": wf.workflowargs["workflow"],
     })
 
-    workflow.tf_executor.insert(display=True, **tf.get())
-
-    return workflow.get_results()
+    wf.workflows.tf_executor.insert(display=True, **tf.get())

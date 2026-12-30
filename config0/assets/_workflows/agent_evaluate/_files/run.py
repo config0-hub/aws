@@ -16,7 +16,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """
 
 
-def run(workflowargs):
+def run(wf):
     """Emit one evaluation order: the deterministic verdict on one call of an attempt (design I5, J2).
 
     agent_call inserts this workflow after its submit order. The order has the
@@ -39,60 +39,43 @@ def run(workflowargs):
     first, so a write that landed is never repeated.
     """
 
-    workflow = newWorkflow(workflowargs)
-
     # The attempt_groups row's _id and this order's attempt number. Both ride
     # the order's top level, so the run publisher's sweep finds the order.
-    workflow.parse.add_required(key="attempt_group_id",
-                                types="str")
-
-    workflow.parse.add_required(key="attempt",
-                                types="int")
+    attempt_group_id = wf.required("attempt_group_id", types="str")
+    attempt = wf.required("attempt", types="int")
 
     # Which attempts[n] sub-entry the evaluation reads (design J).
-    workflow.parse.add_required(key="call",
-                                choices=["work", "review", "judge"],
-                                types="str")
+    call = wf.required("call", choices=["work", "review", "judge"], types="str")
 
     # yes: this order is the attempt's last order and writes evaluated.
     # no: an ask order follows and writes it; a review is always no.
-    workflow.parse.add_required(key="writes_evaluated",
-                                choices=["yes", "no"],
-                                types="str")
+    writes_evaluated = wf.required("writes_evaluated", choices=["yes", "no"], types="str")
 
     # The author's rules over the task result, a JSON Schema as a JSON
     # string (provisional). Unset, the acceptance check passes.
-    workflow.parse.add_optional(key="acceptance_schema",
-                                types="str")
+    acceptance_schema = wf.optional("acceptance_schema", types="str")
 
     # A judge: its submit order's agent_result row name, and the run store
     # path its verdict is written at, a JSON list whose attempt is an int.
-    workflow.parse.add_optional(key="call_name",
-                                types="str")
+    call_name = wf.optional("call_name", types="str")
+    run_store_key = wf.optional("run_store_key", types="str")
 
-    workflow.parse.add_optional(key="run_store_key",
-                                types="str")
-
-    workflow.init_variables()
-
-    if workflow.call != "work" and workflow.writes_evaluated == "yes":
-        raise ValueError(f"a {workflow.call} call never writes evaluated: the ask order after it does "
+    if call != "work" and writes_evaluated == "yes":
+        raise ValueError(f"a {call} call never writes evaluated: the ask order after it does "
                          "(writes_evaluated no)")
 
     overide_values = {
-        "call": workflow.call,
-        "writes_evaluated": workflow.writes_evaluated,
+        "call": call,
+        "writes_evaluated": writes_evaluated,
     }
-    if workflow.get_attr("acceptance_schema"):
-        overide_values["acceptance_schema"] = workflow.acceptance_schema
-    if workflow.call == "judge":
-        if not workflow.get_attr("call_name") or not workflow.get_attr("run_store_key"):
+    if wf.get_attr("acceptance_schema"):
+        overide_values["acceptance_schema"] = acceptance_schema
+    if call == "judge":
+        if not wf.get_attr("call_name") or not wf.get_attr("run_store_key"):
             raise ValueError("a judge's evaluation needs call_name and run_store_key")
-        overide_values.update(call_name=workflow.call_name, run_store_key=workflow.run_store_key)
+        overide_values.update(call_name=call_name, run_store_key=run_store_key)
 
-    workflow.add_agent_evaluate_order(arguments=overide_values,
-                                      attempt_group_id=workflow.attempt_group_id,
-                                      attempt=workflow.attempt,
-                                      human_description=f"Evaluate the {workflow.call} of attempt {workflow.attempt}")
-
-    return workflow.get_results()
+    wf.add_agent_evaluate_order(arguments=overide_values,
+                                attempt_group_id=attempt_group_id,
+                                attempt=attempt,
+                                human_description=f"Evaluate the {call} of attempt {attempt}")

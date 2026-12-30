@@ -125,7 +125,7 @@ def _check_calls(workflow):
     _check_judges(workflow)
 
 
-def run(workflowargs):
+def run(wf):
     """Layer 3, the AI task (provisional, design J): one task's bounded attempts with review and ask.
 
     1. Creates the run's attempt_groups row for the task, create-only:
@@ -165,177 +165,115 @@ def run(workflowargs):
     No clock is ever extended; a longer value is the author's mistake.
     """
 
-    workflow = newWorkflow(workflowargs)
     # The cap: the 8 h answer wait alone exceeds a smaller number.
-    workflow.archive.run_timeout = 86400
+    wf.run_timeout = 86400
 
     # The attempt_groups row's name, unique in the run: its _id is an md5
     # over the run id and this name.
-    workflow.parse.add_required(key="task_name",
-                                types="str")
+    task_name = wf.required("task_name", types="str")
 
     # Brief 1, the first attempt's task text.
-    workflow.parse.add_required(key="task",
-                                types="str")
-
-    workflow.parse.add_optional(key="max_attempts",
-                                default=3,
-                                types="int")
+    task = wf.required("task", types="str")
+    max_attempts = wf.optional("max_attempts", default=3, types="int")
 
     # The name of the config0.yaml selector on this task's row.
-    workflow.parse.add_required(key="result_selector",
-                                types="str")
+    result_selector = wf.required("result_selector", types="str")
 
     # The work call.
-    workflow.parse.add_required(key="task_schema",
-                                types="str")
-
-    workflow.parse.add_optional(key="acceptance_schema",
-                                types="str")
-
-    workflow.parse.add_optional(key="adapter",
-                                default="claude",
-                                choices=["claude", "pi"],
-                                types="str")
-
-    workflow.parse.add_optional(key="model",
-                                types="str")
-
-    workflow.parse.add_required(key="key_set_name",
-                                types="str")
-
-    workflow.parse.add_required(key="repository_url",
-                                types="str")
+    wf.required("task_schema", types="str")
+    wf.optional("acceptance_schema", types="str")
+    wf.optional("adapter", default="claude", choices=["claude", "pi"], types="str")
+    wf.optional("model", types="str")
+    wf.required("key_set_name", types="str")
+    wf.required("repository_url", types="str")
 
     # Empty, the daemon clones the repository's default branch.
-    workflow.parse.add_optional(key="branch",
-                                default="",
-                                types="str")
+    wf.optional("branch", default="", types="str")
 
     # The repository token's input variable set. The daemon pushes each
     # attempt's commit to the attempt branch, so the token must write.
-    workflow.parse.add_required(key="repository_credential_set_name",
-                                types="str")
-
-    workflow.parse.add_required(key="max_turns",
-                                types="int")
-
-    workflow.parse.add_required(key="max_budget_usd",
-                                types="float")
-
-    workflow.parse.add_optional(key="hostname",
-                                types="str")
-
-    workflow.parse.add_optional(key="server_labels",
-                                types="str")
-
-    workflow.parse.add_optional(key="server_id",
-                                types="str")
-
-    workflow.parse.add_required(key="artifact_prefix",
-                                types="str")
-
-    workflow.parse.add_optional(key="phase2complete_timeout",
-                                default=1200,
-                                types="int")
+    wf.required("repository_credential_set_name", types="str")
+    wf.required("max_turns", types="int")
+    wf.required("max_budget_usd", types="float")
+    wf.optional("hostname", types="str")
+    wf.optional("server_labels", types="str")
+    wf.optional("server_id", types="str")
+    wf.required("artifact_prefix", types="str")
+    wf.optional("phase2complete_timeout", default=1200, types="int")
 
     # The review call: the reviewing model and its own key. Unset key: no review.
-    workflow.parse.add_optional(key="review_adapter",
-                                default="claude",
-                                choices=["claude", "pi"],
-                                types="str")
-
-    workflow.parse.add_optional(key="review_model",
-                                types="str")
+    wf.optional("review_adapter", default="claude", choices=["claude", "pi"], types="str")
+    wf.optional("review_model", types="str")
 
     # A separate per-call cap for the judges, including the final judge.
-    workflow.parse.add_optional(key="review_max_budget_usd",
-                                types="float")
-
-    workflow.parse.add_optional(key="review_key_set_name",
-                                types="str")
+    wf.optional("review_max_budget_usd", types="float")
+    wf.optional("review_key_set_name", types="str")
 
     # Unset: attempt_with_review's schema, an integer score 0 to 10 and findings.
-    workflow.parse.add_optional(key="review_task_schema",
-                                types="str")
+    wf.optional("review_task_schema", types="str")
 
     # The score at or above which an attempt succeeds with no person.
-    workflow.parse.add_optional(key="threshold",
-                                default=7,
-                                types="int")
+    wf.optional("threshold", default=7, types="int")
 
     # yes: an attempt below the threshold, or failed with attempts left,
     # waits for a person's answer. A failed build check never asks: the next
     # attempt starts by rule, and on the last attempt the run fails.
     # A string: a bare YAML yes is a boolean.
-    workflow.parse.add_optional(key="interactive",
-                                default="no",
-                                choices=["yes", "no"],
-                                types="str")
+    wf.optional("interactive", default="no", choices=["yes", "no"], types="str")
 
     # How long the ask order waits for the person: 8 h (decided 2026-10-25).
-    workflow.parse.add_optional(key="answer_wait_seconds",
-                                default=28800,
-                                types="int")
+    wf.optional("answer_wait_seconds", default=28800, types="int")
 
     # JSON list of {"check_name", "workflow", optional "arguments"}. Each
     # check runs between work and judging, inside the attempt's clock.
     # Each check's "workflow" must be one that attempt_with_review declares with add_subworkflow.
-    workflow.parse.add_optional(key="checks",
-                                types="str")
+    wf.optional("checks", types="str")
 
     # The author's judges: a JSON list of {"area": ..., "task": ...} objects,
     # each with an optional "task_schema" object (default: an integer score
     # 0 to 10 and findings). Each judge runs with the review model and key.
-    workflow.parse.add_optional(key="judges",
-                                types="str")
+    wf.optional("judges", types="str")
 
     # The final judge's prompt, required with judges. The judges' verdicts
     # for the attempt are added to it. With checks alone it is the only judge.
-    workflow.parse.add_optional(key="final_judge_task",
-                                types="str")
+    wf.optional("final_judge_task", types="str")
 
-    workflow.add_subworkflow("config0-hub:::aws::attempt_with_review")
-    workflow.add_subworkflow("config0-hub:::config0_core::empty_stack")
+    wf.add_subworkflow("config0-hub:::aws::attempt_with_review")
+    wf.add_subworkflow("config0-hub:::config0_core::empty_stack")
 
-    workflow.init_variables()
-    workflow.init_subworkflows()
-
-    named = [key for key in ("hostname", "server_labels", "server_id") if workflow.get_attr(key)]
+    named = [key for key in ("hostname", "server_labels", "server_id") if wf.get_attr(key)]
     if len(named) != 1:
         raise ValueError(f"name the server one way: hostname, server_labels or server_id; got {named}")
 
-    _check_calls(workflow)
+    _check_calls(wf)
 
     # The author's request, never rewritten. Every later attempt, judge and reviewer gets it, without the
     # builder's private instructions.
-    workflow.run_store.set(["work_task", workflow.task_name], workflow.task)
-    brief = workflow.task
-    if workflow.get_attr("final_judge_task"):
-        private = workflow.run_store.get(["builder_instructions", workflow.task_name])
+    wf.run_store.set(["work_task", task_name], task)
+    brief = task
+    if wf.get_attr("final_judge_task"):
+        private = wf.run_store.get(["builder_instructions", task_name])
         if private:
             brief += "\n" + private
-    group = workflow.create_attempt_group(task=workflow.task_name,
-                                          max_attempts=workflow.max_attempts,
-                                          brief=brief)
+    group = wf.create_attempt_group(task=task_name,
+                                    max_attempts=max_attempts,
+                                    brief=brief)
 
-    attempt_arguments = {key: workflow.get_attr(key) for key in ATTEMPT_ARGUMENTS
-                         if workflow.get_attr(key) is not None}
+    attempt_arguments = {key: wf.get_attr(key) for key in ATTEMPT_ARGUMENTS
+                         if wf.get_attr(key) is not None}
 
-    for attempt in range(1, workflow.max_attempts + 1):
-        workflow.attempt_with_review.insert(display=True,
-                                            arguments={
-                                                **attempt_arguments,
-                                                "attempt_group_id": group["_id"],
-                                                "attempt": attempt,
-                                                "task_name": workflow.task_name,
-                                            },
-                                            human_description=f'Attempt {attempt} of "{workflow.task_name}"')
+    for attempt in range(1, max_attempts + 1):
+        wf.workflows.attempt_with_review.insert(display=True,
+                                                arguments={
+                                                    **attempt_arguments,
+                                                    "attempt_group_id": group["_id"],
+                                                    "attempt": attempt,
+                                                    "task_name": task_name,
+                                                },
+                                                human_description=f'Attempt {attempt} of "{task_name}"')
 
     # The next deterministic order: no attempt fields, so the sweep never
     # cancels it; it depends on the last attempt insert and its subtree.
-    workflow.empty_stack.insert(display=True,
-                                arguments={"description": f"selector:::{workflow.result_selector}::result_ref"},
-                                human_description=f'Read the result of "{workflow.task_name}"')
-
-    return workflow.get_results()
+    wf.workflows.empty_stack.insert(display=True,
+                                    arguments={"description": f"selector:::{result_selector}::result_ref"},
+                                    human_description=f'Read the result of "{task_name}"')

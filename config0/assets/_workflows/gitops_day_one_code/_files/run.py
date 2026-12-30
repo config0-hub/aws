@@ -44,6 +44,9 @@ class Main(newSchedWorkflow):
     def __init__(self, workflowargs):
         newSchedWorkflow.__init__(self, workflowargs)
 
+    def _declare_common_inputs(self):
+        wf = self.wf
+
         # The SOURCE run_definition's identity, FROZEN at its first dispatch —
         # saas-api passes it from the run_definition_config row's data.gitops.
         # Not "run_definition_id" / "run_definition_name": both are Workflow built-ins bound to
@@ -51,50 +54,51 @@ class Main(newSchedWorkflow):
         # workflow runs under) and the runtime refuses declared keys that shadow
         # one. Under the built-in name the frontier check targeted the
         # dispatch run_definition and could never see itself completed (defect 34).
-        self.parse.add_required(key="gitops_run_definition_id", types="str")
-        self.parse.add_required(key="gitops_run_definition_name", types="str")
-        self.parse.add_required(key="owner_id", types="str")
-        self.parse.add_required(key="repo_owner", types="str")   # GitHub owner
-        self.parse.add_required(key="repo_name", types="str")    # bare repo name
+        wf.required("gitops_run_definition_id", types="str")
+        wf.required("gitops_run_definition_name", types="str")
+        wf.required("owner_id", types="str")
+        wf.required("repo_owner", types="str")   # GitHub owner
+        wf.required("repo_name", types="str")    # bare repo name
 
         # Status-producer identity (plan "Status producer" contract).
-        self.parse.add_required(key="workflow_id", types="str")
-        self.parse.add_required(key="attempt_id", types="str")
+        wf.required("workflow_id", types="str")
+        wf.required("attempt_id", types="str")
 
         # Tenant state bucket; falls back to the worker-derived stateful bucket.
-        self.parse.add_optional(key="state_bucket", default=None, types="str")
+        wf.optional("state_bucket", default=None, types="str")
 
     def _init_common(self):
         import hashlib
 
-        if not self.workflow.state_bucket:
-            self.workflow.set_variable("state_bucket",
-                                       self.workflow.bucket_names["stateful"])
+        wf = self.wf
+        if not wf.vars.state_bucket:
+            wf.vars.state_bucket = wf.bucket_names["stateful"]
 
         # The pipeline record's deterministic id — the same recipe the
         # config0_cli record builder applies (md5("pipeline:" + run_definition_id)).
-        self.workflow.set_variable(
-            "pipeline_resource_id",
-            hashlib.md5(f"pipeline:{self.workflow.gitops_run_definition_id}".encode()).hexdigest())
+        wf.vars.pipeline_resource_id = hashlib.md5(
+            f"pipeline:{wf.vars.gitops_run_definition_id}".encode()
+        ).hexdigest()
 
     def _notify(self, status, error=None):
         """Emit the gitops status-producer order (`config0 gitops notify`)."""
         import shlex
 
+        wf = self.wf
         parts = [
             "config0", "gitops", "notify",
-            f"workflow_id={self.workflow.workflow_id}",
-            f"owner={self.workflow.owner_id}",
+            f"workflow_id={wf.vars.workflow_id}",
+            f"owner={wf.vars.owner_id}",
             "kind=run_result",
-            f"key=day-one-code:{self.workflow.gitops_run_definition_id}",
-            f"attempt_id={self.workflow.attempt_id}",
+            f"key=day-one-code:{wf.vars.gitops_run_definition_id}",
+            f"attempt_id={wf.vars.attempt_id}",
             f"status={status}",
-            f"resource_id={self.workflow.pipeline_resource_id}",
+            f"resource_id={wf.vars.pipeline_resource_id}",
         ]
         if error:
             parts.append(f"error={error}")
 
-        self.workflow.add_external_cmd(
+        wf.add_external_cmd(
             cmd=" ".join(shlex.quote(part) for part in parts),
             role="gitops/notifier/execute",
             human_description=f"gitops day-one code {status} notifier",
@@ -103,20 +107,21 @@ class Main(newSchedWorkflow):
     def run_day_one_code(self):
         import shlex
 
-        self.workflow.init_variables()
-        self.workflow.verify_variables()
+        wf = self.wf
+        self._declare_common_inputs()
+        wf.verify_variables()
         self._init_common()
 
         parts = [
             "config0", "gitops", "day-one-code",
-            f"run_definition_id={self.workflow.gitops_run_definition_id}",
-            f"run_definition_name={self.workflow.gitops_run_definition_name}",
-            f"owner_id={self.workflow.owner_id}",
-            f"repo_owner={self.workflow.repo_owner}",
-            f"repo_name={self.workflow.repo_name}",
-            f"state_bucket={self.workflow.state_bucket}",
+            f"run_definition_id={wf.vars.gitops_run_definition_id}",
+            f"run_definition_name={wf.vars.gitops_run_definition_name}",
+            f"owner_id={wf.vars.owner_id}",
+            f"repo_owner={wf.vars.repo_owner}",
+            f"repo_name={wf.vars.repo_name}",
+            f"state_bucket={wf.vars.state_bucket}",
         ]
-        self.workflow.add_external_cmd(
+        wf.add_external_cmd(
             cmd=" ".join(shlex.quote(part) for part in parts),
             role="gitops/tenant/execute",
             human_description="gitops day-one code: assemble the repo tree and commit to main",
@@ -124,15 +129,17 @@ class Main(newSchedWorkflow):
         return True
 
     def run_notify_success(self):
-        self.workflow.init_variables()
-        self.workflow.verify_variables()
+        wf = self.wf
+        self._declare_common_inputs()
+        wf.verify_variables()
         self._init_common()
         self._notify("COMPLETED")
         return True
 
     def run_notify_failure(self):
-        self.workflow.init_variables()
-        self.workflow.verify_variables()
+        wf = self.wf
+        self._declare_common_inputs()
+        wf.verify_variables()
         self._init_common()
         self._notify("FAILED", error="gitops day-one code failed")
         return True

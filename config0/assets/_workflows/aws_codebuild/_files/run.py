@@ -178,150 +178,84 @@ env:
         return self.contents
 
 
-def run(workflowargs):
+def run(wf):
     """Declare the CodeBuild project and pass its encoded buildspec to Terraform."""
-    workflow = newWorkflow(workflowargs)
-
-    workflow.parse.add_required(key="s3_bucket",
-                                tags="tfvar,db",
-                                types="str")
-
-    workflow.parse.add_required(key="s3_bucket_output",
-                                tags="tfvar,db",
-                                types="str")
-
-    workflow.parse.add_required(key="codebuild_name",
-                                tags="tfvar,db",
-                                types="str")
-
-    workflow.parse.add_optional(key="image_type",
-                                default='LINUX_CONTAINER',
-                                tags="tfvar,db",
-                                types="str")
-
-    workflow.parse.add_optional(key="build_image",
-                                default='aws/codebuild/standard:8.0',
-                                tags="tfvar,db",
-                                types="str")
-
-    workflow.parse.add_optional(key="build_timeout",
-                                default='444',
-                                tags="tfvar",
-                                types="str")
-
-    workflow.parse.add_optional(key="compute_type",
-                                default='BUILD_GENERAL1_SMALL',
-                                tags="tfvar,db",
-                                types="str")
-
-    workflow.parse.add_optional(key="privileged_mode",
-                                default=True,
-                                tags="tfvar",
-                                types="bool")
-
-    workflow.parse.add_optional(key="codebuild_env_vars_hash",
-                                tags="tfvar",
-                                types="str")
-
-    workflow.parse.add_optional(key="description",
-                                tags="tfvar",
-                                types="str")
-
-    workflow.parse.add_optional(key="buildspec_hash",
-                                tags="tfvar",
-                                types="str")
-
-    workflow.parse.add_optional(key="prebuild_hash",
-                                types="str")
-
-    workflow.parse.add_optional(key="build_hash",
-                                types="str")
-
-    workflow.parse.add_optional(key="postbuild_hash",
-                                types="str")
-
-    workflow.parse.add_optional(key="ssm_params_hash",
-                                types="str")
-
-    workflow.parse.add_optional(key="docker_registry",
-                                choices=["ecr", "dockerhub"],
-                                default="ecr",
-                                types="str")
-
-    workflow.parse.add_optional(key="aws_default_region",
-                                default="eu-west-1",
-                                tags="tfvar,resource,db,tf_exec_env",
-                                types="str")
+    wf.required("s3_bucket", tags="tfvar,db", types="str")
+    wf.required("s3_bucket_output", tags="tfvar,db", types="str")
+    codebuild_name = wf.required("codebuild_name", tags="tfvar,db", types="str")
+    wf.optional("image_type", default='LINUX_CONTAINER', tags="tfvar,db", types="str")
+    wf.optional("build_image", default='aws/codebuild/standard:8.0', tags="tfvar,db", types="str")
+    wf.optional("build_timeout", default='444', tags="tfvar", types="str")
+    wf.optional("compute_type", default='BUILD_GENERAL1_SMALL', tags="tfvar,db", types="str")
+    wf.optional("privileged_mode", default=True, tags="tfvar", types="bool")
+    codebuild_env_vars_hash = wf.optional("codebuild_env_vars_hash", tags="tfvar", types="str")
+    wf.optional("description", tags="tfvar", types="str")
+    wf.optional("buildspec_hash", tags="tfvar", types="str")
+    wf.optional("prebuild_hash", types="str")
+    wf.optional("build_hash", types="str")
+    wf.optional("postbuild_hash", types="str")
+    wf.optional("ssm_params_hash", types="str")
+    wf.optional("docker_registry", choices=["ecr", "dockerhub"], default="ecr", types="str")
+    aws_default_region = wf.optional("aws_default_region",
+                                     default="eu-west-1",
+                                     tags="tfvar,resource,db,tf_exec_env",
+                                     types="str")
 
     # Terraform configures the VPC only when all three inputs are present.
     # Use None for missing IDs because the string "null" is truthy.
-    workflow.parse.add_optional(key="subnet_ids",
-                                default=None)
+    subnet_ids = wf.optional("subnet_ids", default=None)
+    wf.optional("vpc_id", default=None, tags="tfvar,db", types="str")
+    security_group_id = wf.optional("security_group_id", default=None, tags="db", types="str")
 
-    workflow.parse.add_optional(key="vpc_id",
-                                default=None,
-                                tags="tfvar,db",
-                                types="str")
+    wf.add_execgroup("config0-hub:::aws::codebuild", "tf_execgroup")
 
-    workflow.parse.add_optional(key="security_group_id",
-                                default=None,
-                                tags="db",
-                                types="str")
+    wf.add_subworkflow('config0-hub:::config0_core::tf_executor')
 
-    workflow.add_execgroup("config0-hub:::aws::codebuild",
-                           "tf_execgroup")
+    if not wf.get_attr("buildspec_hash"):
+        _buildspec = _BuildSpecs(wf)
+        wf.set_variable("buildspec_hash",
+                        wf.b64_encode(_buildspec.get()),
+                        tags="tfvar",
+                        types="str")
 
-    workflow.add_subworkflow('config0-hub:::config0_core::tf_executor')
+    if wf.get_attr("subnet_ids"):
+        wf.set_variable("subnet_ids",
+                        sorted(wf.to_list(subnet_ids)),
+                        tags="tfvar",
+                        types="list")
 
-    workflow.init_variables()
-    workflow.init_execgroups()
-    workflow.init_subworkflows()
+    if wf.get_attr("security_group_id"):
+        wf.set_variable("security_group_ids",
+                        [security_group_id],
+                        tags="tfvar",
+                        types="list")
 
-    if not workflow.get_attr("buildspec_hash"):
-        _buildspec = _BuildSpecs(workflow)
-        workflow.set_variable("buildspec_hash",
-                              workflow.b64_encode(_buildspec.get()),
-                              tags="tfvar",
-                              types="str")
+    if wf.get_attr("codebuild_env_vars_hash"):
+        wf.set_variable("codebuild_env_vars",
+                        wf.b64_decode(codebuild_env_vars_hash),
+                        tags="tfvar",
+                        types="dict")
 
-    if workflow.get_attr("subnet_ids"):
-        workflow.set_variable("subnet_ids",
-                              sorted(workflow.to_list(workflow.subnet_ids)),
-                              tags="tfvar",
-                              types="list")
+    if not wf.get_attr("description"):
+        wf.set_variable("description",
+                        f"Codebuild project {codebuild_name}",
+                        tags="tfvar",
+                        types="str")
 
-    if workflow.get_attr("security_group_id"):
-        workflow.set_variable("security_group_ids",
-                              [workflow.security_group_id],
-                              tags="tfvar",
-                              types="list")
-
-    if workflow.get_attr("codebuild_env_vars_hash"):
-        workflow.set_variable("codebuild_env_vars",
-                              workflow.b64_decode(workflow.codebuild_env_vars_hash),
-                              tags="tfvar",
-                              types="dict")
-
-    if not workflow.get_attr("description"):
-        workflow.set_variable("description",
-                              f"Codebuild project {workflow.codebuild_name}",
-                              tags="tfvar",
-                              types="str")
-
-    workflow.set_variable("timeout", 1800)
+    wf.vars.timeout = 1800
 
     # The cloudposse/codebuild/aws module requires OpenTofu 1.3 or later.
-    tf = TFConstructor(workflow=workflow,
+    tf = TFConstructor(workflow=wf,
                        provider="aws",
-                       execgroup_name=workflow.tf_execgroup.name,
-                       resource_name=workflow.codebuild_name,
+                       execgroup_name=wf.execgroups.tf_execgroup.name,
+                       resource_name=codebuild_name,
                        resource_type="aws_codebuild",
                        tf_runtime="tofu:1.13.11")
 
     tf.include(values={
-        "aws_default_region": workflow.aws_default_region,
-        "name": workflow.codebuild_name,
-        "codebuild_project_name": workflow.codebuild_name
+        "aws_default_region": aws_default_region,
+        "name": codebuild_name,
+        "codebuild_project_name": codebuild_name
     })
 
     tf.output(keys=["service_role",
@@ -329,6 +263,4 @@ def run(workflowargs):
                     "arn",
                     "project_name"])
 
-    workflow.tf_executor.insert(display=True, **tf.get())
-
-    return workflow.get_results()
+    wf.workflows.tf_executor.insert(display=True, **tf.get())

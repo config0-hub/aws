@@ -64,7 +64,7 @@ def _check_call(workflow):
     return task_schema
 
 
-def run(workflowargs):
+def run(wf):
     """One task's bounded attempts, unrolled at emission (design §2a, I1, J4).
 
     1. Creates the run's attempt_groups row for the task, create-only:
@@ -93,120 +93,78 @@ def run(workflowargs):
     the run's run_timeout; a longer value is the author's mistake.
     """
 
-    workflow = newWorkflow(workflowargs)
-    workflow.archive.run_timeout = 7200
+    wf.run_timeout = 7200
 
     # The attempt_groups row's name, unique in the run: its _id is an md5
     # over the run id and this name.
-    workflow.parse.add_required(key="task_name",
-                                types="str")
+    task_name = wf.required("task_name", types="str")
 
     # Brief 1, the first attempt's task text.
-    workflow.parse.add_required(key="task",
-                                types="str")
-
-    workflow.parse.add_optional(key="max_attempts",
-                                default=3,
-                                types="int")
+    task = wf.required("task", types="str")
+    max_attempts = wf.optional("max_attempts", default=3, types="int")
 
     # The name of the config0.yaml selector on this task's row. Optional:
     # without it no empty_stack order reads the result.
-    workflow.parse.add_optional(key="result_selector",
-                                types="str")
+    result_selector = wf.optional("result_selector", types="str")
 
     # The call, as agent_call takes it.
-    workflow.parse.add_required(key="task_schema",
-                                types="str")
-
-    workflow.parse.add_optional(key="acceptance_schema",
-                                types="str")
-
-    workflow.parse.add_optional(key="adapter",
-                                default="claude",
-                                choices=["claude", "pi"],
-                                types="str")
-
-    workflow.parse.add_optional(key="model",
-                                types="str")
-
-    workflow.parse.add_required(key="key_set_name",
-                                types="str")
-
-    workflow.parse.add_required(key="repository_url",
-                                types="str")
+    wf.required("task_schema", types="str")
+    wf.optional("acceptance_schema", types="str")
+    wf.optional("adapter", default="claude", choices=["claude", "pi"], types="str")
+    wf.optional("model", types="str")
+    wf.required("key_set_name", types="str")
+    wf.required("repository_url", types="str")
 
     # Empty, the daemon clones the repository's default branch.
-    workflow.parse.add_optional(key="branch",
-                                default="",
-                                types="str")
+    wf.optional("branch", default="", types="str")
 
     # The repository token's input variable set. The daemon pushes each
     # attempt's commit to the attempt branch, so the token must write.
-    workflow.parse.add_required(key="repository_credential_set_name",
-                                types="str")
-
-    workflow.parse.add_required(key="max_turns",
-                                types="int")
-
-    workflow.parse.add_required(key="max_budget_usd",
-                                types="float")
-
-    workflow.parse.add_optional(key="hostname",
-                                types="str")
-
-    workflow.parse.add_optional(key="server_labels",
-                                types="str")
-
-    workflow.parse.add_optional(key="server_id",
-                                types="str")
-
-    workflow.parse.add_required(key="artifact_prefix",
-                                types="str")
+    wf.required("repository_credential_set_name", types="str")
+    wf.required("max_turns", types="int")
+    wf.required("max_budget_usd", types="float")
+    wf.optional("hostname", types="str")
+    wf.optional("server_labels", types="str")
+    wf.optional("server_id", types="str")
+    wf.required("artifact_prefix", types="str")
 
     # P per attempt, short enough by default that three attempts, the
     # server and its removal fit this workflow's run_timeout.
-    workflow.parse.add_optional(key="phase2complete_timeout",
-                                default=1200,
-                                types="int")
+    wf.optional("phase2complete_timeout", default=1200, types="int")
 
-    workflow.add_subworkflow("config0-hub:::aws::agent_call")
-    workflow.add_subworkflow("config0-hub:::config0_core::empty_stack")
+    wf.add_subworkflow("config0-hub:::aws::agent_call")
+    wf.add_subworkflow("config0-hub:::config0_core::empty_stack")
 
-    workflow.init_variables()
-    workflow.init_subworkflows()
-
-    named = [key for key in ("hostname", "server_labels", "server_id") if workflow.get_attr(key)]
+    named = [key for key in ("hostname", "server_labels", "server_id") if wf.get_attr(key)]
     if len(named) != 1:
         raise ValueError(f"name the server one way: hostname, server_labels or server_id; got {named}")
 
-    _check_call(workflow)
+    _check_call(wf)
 
-    group = workflow.create_attempt_group(task=workflow.task_name,
-                                          max_attempts=workflow.max_attempts,
-                                          brief=workflow.task)
+    group = wf.create_attempt_group(task=task_name,
+                                    max_attempts=max_attempts,
+                                    brief=task)
 
-    call_arguments = {key: workflow.get_attr(key) for key in CALL_ARGUMENTS
-                      if workflow.get_attr(key) is not None}
+    call_arguments = {key: wf.get_attr(key) for key in CALL_ARGUMENTS
+                      if wf.get_attr(key) is not None}
 
-    for attempt in range(1, workflow.max_attempts + 1):
-        workflow.agent_call.insert(display=True,
-                                   arguments={
-                                       **call_arguments,
-                                       "attempt_group_id": group["_id"],
-                                       "attempt": attempt,
-                                       "call": "work",
-                                       # One agent_result row per attempt.
-                                       "call_name": f"{workflow.task_name}-{attempt}",
-                                   },
-                                   human_description=f'Attempt {attempt} of "{workflow.task_name}"')
+    for attempt in range(1, max_attempts + 1):
+        wf.workflows.agent_call.insert(display=True,
+                                       arguments={
+                                           **call_arguments,
+                                           "attempt_group_id": group["_id"],
+                                           "attempt": attempt,
+                                           "call": "work",
+                                           # One agent_result row per attempt.
+                                           "call_name": f"{task_name}-{attempt}",
+                                       },
+                                       human_description=f'Attempt {attempt} of "{task_name}"')
 
-    if not workflow.get_attr("result_selector"):
-        return workflow.get_results()
+    if not wf.get_attr("result_selector"):
+        return
 
     # The next deterministic order: no attempt fields, so the sweep never
     # cancels it; it depends on the last attempt insert and its subtree.
-    workflow.empty_stack.insert(display=True,
-                                arguments={"description": f"selector:::{workflow.result_selector}::result_ref"},
-                                human_description=f'Read the result of "{workflow.task_name}"')
-
-    return workflow.get_results()
+    wf.workflows.empty_stack.insert(display=True,
+                                    arguments={"description": f"selector:::{result_selector}::result_ref"},
+                                    human_description=f'Read the result of "{task_name}"')

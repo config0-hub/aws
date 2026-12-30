@@ -47,82 +47,49 @@ def _check_grant(workflow):
         raise ValueError(f'instance_id must be "i-" and 8 or 17 lowercase hex, got "{workflow.instance_id}"')
 
 
-def run(workflowargs):
+def run(wf):
     """Validate the target and record the instance ID with the grant."""
-    workflow = newWorkflow(workflowargs)
 
-    workflow.parse.add_required(key="grant_id",
-                                tags="tfvar",
-                                types="str")
-
-    workflow.parse.add_required(key="grantee_owner_id",
-                                tags="tfvar",
-                                types="str")
-
-    workflow.parse.add_required(key="target_kind",
-                                types="str",
-                                choices=["ec2", "ec2_windows"])
+    grant_id = wf.required("grant_id", tags="tfvar", types="str")
+    grantee_owner_id = wf.required("grantee_owner_id", tags="tfvar", types="str")
+    target_kind = wf.required("target_kind", types="str", choices=["ec2", "ec2_windows"])
 
     # Parse the full list here. _check_grant rejects levels for the wrong kind.
-    workflow.parse.add_required(key="level",
-                                tags="tfvar",
-                                types="str",
-                                choices=["session", "port_forward", "ssh", "rdp"])
+    level = wf.required("level", tags="tfvar", types="str", choices=["session", "port_forward", "ssh", "rdp"])
+    end_time = wf.required("end_time", tags="tfvar", types="str")
+    instance_id = wf.required("instance_id", tags="tfvar", types="str")
+    aws_default_region = wf.required("aws_default_region", tags="tfvar,db,resource,tf_exec_env", types="str")
+    aws_account_id = wf.required("aws_account_id", tags="tfvar", types="str")
 
-    workflow.parse.add_required(key="end_time",
-                                tags="tfvar",
-                                types="str")
+    wf.add_execgroup("config0-hub:::aws::ec2-access", "tf_execgroup")
+    wf.add_subworkflow("config0-hub:::config0_core::tf_executor")
 
-    workflow.parse.add_required(key="instance_id",
-                                tags="tfvar",
-                                types="str")
+    _check_grant(wf)
 
-    workflow.parse.add_required(key="aws_default_region",
-                                tags="tfvar,db,resource,tf_exec_env",
-                                types="str")
+    wf.vars.timeout = 600
+    wf.verify_variables()
 
-    workflow.parse.add_required(key="aws_account_id",
-                                tags="tfvar",
-                                types="str")
+    role_name = f"config0-access-{grant_id}"
 
-    workflow.add_execgroup("config0-hub:::aws::ec2-access",
-                           "tf_execgroup")
-
-    workflow.add_subworkflow("config0-hub:::config0_core::tf_executor")
-
-    workflow.init_variables()
-    workflow.init_execgroups()
-    workflow.init_subworkflows()
-
-    _check_grant(workflow)
-
-    workflow.set_variable("timeout", 600)
-
-    workflow.verify_variables()
-
-    role_name = f"config0-access-{workflow.grant_id}"
-
-    tf = TFConstructor(workflow=workflow,
+    tf = TFConstructor(workflow=wf,
                        provider="aws",
-                       execgroup_name=workflow.tf_execgroup.name,
+                       execgroup_name=wf.execgroups.tf_execgroup.name,
                        resource_name=role_name,
                        resource_type="access_grant")
 
     tf.include(values={
-        "grant_id": workflow.grant_id,
-        "grantee_owner_id": workflow.grantee_owner_id,
-        "level": workflow.level,
-        "end_time": workflow.end_time,
+        "grant_id": grant_id,
+        "grantee_owner_id": grantee_owner_id,
+        "level": level,
+        "end_time": end_time,
         "role_name": role_name,
-        "role_arn": f"arn:aws:iam::{workflow.aws_account_id}:role/{role_name}",
-        "target_kind": workflow.target_kind,
-        "target_name": workflow.instance_id,
-        "instance_id": workflow.instance_id,
-        "aws_account_id": workflow.aws_account_id,
-        "region": workflow.aws_default_region,
-        "workflow_fqn": workflow.workflowargs["workflow"],
+        "role_arn": f"arn:aws:iam::{aws_account_id}:role/{role_name}",
+        "target_kind": target_kind,
+        "target_name": instance_id,
+        "instance_id": instance_id,
+        "aws_account_id": aws_account_id,
+        "region": aws_default_region,
+        "workflow_fqn": wf.workflowargs["workflow"],
     })
 
-    workflow.tf_executor.insert(display=True, **tf.get())
-
-    return workflow.get_results()
+    wf.workflows.tf_executor.insert(display=True, **tf.get())

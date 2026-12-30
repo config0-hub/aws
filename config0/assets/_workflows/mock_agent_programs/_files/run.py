@@ -22,7 +22,7 @@ def _check(results):
             raise ValueError(f"sleep must be a whole number of seconds: {entry!r}")
 
 
-def run(workflowargs):
+def run(wf):
     """Replace claude and pi on the named server with one program that prints planted results.
 
     The runner daemon, the queue, the attempt branch and every order stay real.
@@ -45,24 +45,19 @@ def run(workflowargs):
     Every AI workflow that uses this server gets planted results, real work included, until the server is
     removed. Use a server of its own for a test.
     """
-    workflow = newWorkflow(workflowargs)
     # The one order takes at most 600 s.
-    workflow.archive.run_timeout = 1800
+    wf.run_timeout = 1800
 
     # The hostname of the agent server.
-    workflow.parse.add_required(key="hostname", types="str")
-    workflow.parse.add_required(key="results", types="str")
+    hostname = wf.required("hostname", types="str")
+    results = wf.required("results", types="str")
 
-    workflow.add_script("config0-hub:::aws::mock-agent-programs", "programs")
+    wf.add_script("config0-hub:::aws::mock-agent-programs", "programs")
 
-    workflow.init_variables()
-    workflow.init_scripts()
-
-    _check(json.loads(workflow.results))
-    server = workflow.get_resource(resource_type="server", hostname=workflow.hostname,
-                                   must_be_one=True, overlay_tfstate=False)[0]
-    workflow.programs.run(display=True, timeout=600, retries=1,
-                          human_description=f"Plant results for claude and pi on {workflow.hostname}",
-                          env_vars={"AI_INSTANCE": server["instance_id"], "AI_REGION": server["region"],
-                                    "AI_HOSTNAME": workflow.hostname, "AI_RESULTS": workflow.results})
-    return workflow.get_results()
+    _check(json.loads(results))
+    server = wf.get_resource(resource_type="server", hostname=hostname,
+                             must_be_one=True, overlay_tfstate=False)[0]
+    wf.scripts.programs.run(display=True, timeout=600, retries=1,
+                            human_description=f"Plant results for claude and pi on {hostname}",
+                            env_vars={"AI_INSTANCE": server["instance_id"], "AI_REGION": server["region"],
+                                      "AI_HOSTNAME": hostname, "AI_RESULTS": results})

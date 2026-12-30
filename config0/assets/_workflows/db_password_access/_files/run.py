@@ -59,59 +59,59 @@ PASSWORD_SIZE = 32
 PASSWORD_ALPHABET = string.ascii_lowercase + string.digits
 
 
-def _check_grant(workflow):
-    if not GRANT_ID_RE.match(workflow.grant_id):
-        raise ValueError(f'grant_id must be 32 lowercase hex, got "{workflow.grant_id}"')
+def _check_grant(wf):
+    if not GRANT_ID_RE.match(wf.vars.grant_id):
+        raise ValueError(f'grant_id must be 32 lowercase hex, got "{wf.vars.grant_id}"')
     # UTC ISO 8601, second precision, Z suffix; strptime raises on anything else.
-    datetime.strptime(workflow.end_time, END_TIME_FORMAT)
+    datetime.strptime(wf.vars.end_time, END_TIME_FORMAT)
     # MySQL and MariaDB read % in a GRANT's database name as "any characters":
     # a grant on it would reach every database on the instance.
-    if "%" in workflow.db_name:
-        raise ValueError(f'db_name must not contain "%", got "{workflow.db_name}"')
+    if "%" in wf.vars.db_name:
+        raise ValueError(f'db_name must not contain "%", got "{wf.vars.db_name}"')
 
 
 # DUP-128ad001: twin in aws/workflows/_config0_configs/db_password_access_destroy/_files/run.py
-def _admin_credential(workflow, key):
+def _admin_credential(wf, key):
     """The value the argument ``key`` selects from the grant run_definition's
     resolved input variables. The error never echoes the argument: a literal
     credential passed by mistake stays out of the log."""
-    value = workflow.inputvars.get(workflow.get_attr(key))
+    value = wf.inputvars.get(wf.get_attr(key))
     if not value:
         raise ValueError(f"{key} names no key of the grant Run Workflow's input variables")
     return value
 
 
-def _check_master_user_secret_arn(workflow):
+def _check_master_user_secret_arn(wf):
     """The secret RDS made for a DB instance's master login, in the grant's
     account and region: RDS names it rds!db-<id>, and the host's instance role
     reads only those."""
-    prefix = (f"arn:aws:secretsmanager:{workflow.aws_default_region}:{workflow.aws_account_id}"
+    prefix = (f"arn:aws:secretsmanager:{wf.vars.aws_default_region}:{wf.vars.aws_account_id}"
               ":secret:rds!db-")
-    arn = workflow.get_attr("master_user_secret_arn") or ""
+    arn = wf.get_attr("master_user_secret_arn") or ""
     if not arn.startswith(prefix):
-        raise ValueError(f'db_engine {workflow.db_engine}: master_user_secret_arn must start '
+        raise ValueError(f'db_engine {wf.vars.db_engine}: master_user_secret_arn must start '
                          f'with "{prefix}", got "{arn}"')
 
 
-def _admin_login_env(workflow):
+def _admin_login_env(wf):
     """Pass the RDS secret ARN or the resolved MongoDB admin login to the host."""
-    if workflow.db_engine in RDS_ENGINES:
-        _check_master_user_secret_arn(workflow)
-        return {"DB_MASTER_USER_SECRET_ARN": workflow.master_user_secret_arn}
+    if wf.vars.db_engine in RDS_ENGINES:
+        _check_master_user_secret_arn(wf)
+        return {"DB_MASTER_USER_SECRET_ARN": wf.vars.master_user_secret_arn}
     # DUP-128ad002: twin in aws/workflows/_config0_configs/db_password_access_destroy/_files/run.py
-    return {env_name: _admin_credential(workflow, key) for key, env_name in ADMIN_CREDENTIALS.items()}
+    return {env_name: _admin_credential(wf, key) for key, env_name in ADMIN_CREDENTIALS.items()}
 
 
 def _draw_password():
     """The grant user's password, drawn with secrets: it is a credential,
-    not an id, so it does not come from workflow.random_id."""
+    not an id, so it does not come from wf.random_id."""
     return "".join(secrets.choice(PASSWORD_ALPHABET) for _ in range(PASSWORD_SIZE))
 
 
-def _db_user(workflow):
+def _db_user(wf):
     """c0_ and the first 16 hex of the grant id, 19 characters, inside
     MySQL's 32; also a valid PostgreSQL and MongoDB user name."""
-    return f"c0_{workflow.grant_id[:16]}"
+    return f"c0_{wf.vars.grant_id[:16]}"
 
 
 class Main(newSchedWorkflow):
@@ -119,143 +119,108 @@ class Main(newSchedWorkflow):
     def __init__(self, workflowargs):
         newSchedWorkflow.__init__(self, workflowargs)
 
-        self.parse.add_required(key="grant_id",
-                                types="str")
-
-        self.parse.add_required(key="grantee_owner_id",
-                                types="str")
-
-        # level -> the user's grants on db_name: read or read_write.
-        self.parse.add_required(key="level",
-                                types="str",
-                                choices=["read", "read_write"])
-
-        self.parse.add_required(key="end_time",
-                                types="str")
-
-        self.parse.add_required(key="db_engine",
-                                types="str",
-                                choices=["mongodb", "postgres", "mysql"])
-
-        self.parse.add_required(key="db_endpoint",
-                                types="str")
-
-        self.parse.add_required(key="db_port",
-                                types="str")
-
-        self.parse.add_required(key="db_name",
-                                types="str")
-
-        # hostname of the server record in the VPC the script runs on
-        self.parse.add_required(key="host",
-                                types="str")
-
-        # selects the ssm_ec2_exec_eventbridge install the host order runs
-        # through, and whose KMS key seals the host package
-        self.parse.add_required(key="install_name",
-                                types="str")
-
-        # mongodb: each names a key of the grant run_definition's input variables
-        self.parse.add_optional(key="db_admin_user",
-                                types="str",
-                                default=None)
-
-        self.parse.add_optional(key="db_admin_password",
-                                types="str",
-                                default=None)
-
-        # postgres and mysql: the target rds row's, the secret that holds the
-        # database's admin login
-        self.parse.add_optional(key="master_user_secret_arn",
-                                types="str",
-                                default=None)
-
-        self.parse.add_required(key="aws_default_region",
-                                types="str")
-
-        self.parse.add_required(key="aws_account_id",
-                                types="str")
-
         self.workflow.add_hostgroups("config0-hub:::aws::db-password-access-user",
                                      "db_user_group")
 
-        self.workflow.init_hostgroups()
+    def _declare_common_inputs(self):
+        wf = self.wf
+
+        wf.required("grant_id", types="str")
+        wf.required("grantee_owner_id", types="str")
+
+        # level -> the user's grants on db_name: read or read_write.
+        wf.required("level", types="str", choices=["read", "read_write"])
+        wf.required("end_time", types="str")
+
+        wf.required("db_engine", types="str", choices=["mongodb", "postgres", "mysql"])
+        wf.required("db_endpoint", types="str")
+        wf.required("db_port", types="str")
+        wf.required("db_name", types="str")
+
+        # hostname of the server record in the VPC the script runs on
+        wf.required("host", types="str")
+
+        # selects the ssm_ec2_exec_eventbridge install the host order runs
+        # through, and whose KMS key seals the host package
+        wf.required("install_name", types="str")
+
+        # mongodb: each names a key of the grant run_definition's input variables
+        wf.optional("db_admin_user", types="str", default=None)
+        wf.optional("db_admin_password", types="str", default=None)
+
+        # postgres and mysql: the target rds row's, the secret that holds the
+        # database's admin login
+        wf.optional("master_user_secret_arn", types="str", default=None)
+
+        wf.required("aws_default_region", types="str")
+        wf.required("aws_account_id", types="str")
 
     def run_create(self):
-        workflow = self.workflow
+        wf = self.wf
+        self._declare_common_inputs()
+        _check_grant(wf)
+        wf.vars.timeout = 600
+        wf.verify_variables()
 
-        workflow.init_variables()
-
-        _check_grant(workflow)
-
-        workflow.set_variable("timeout", 600)
-
-        workflow.verify_variables()
-
-        db_user = _db_user(workflow)
-
-        admin_login_env = _admin_login_env(workflow)
+        db_user = _db_user(wf)
+        admin_login_env = _admin_login_env(wf)
 
         # The permanent SSM parameter is read by the host order and QHost.
         # QHost refuses issuance at end_time; explicit removal deletes it.
-        workflow.add_secret(name=PASSWORD_SECRET,
-                            value=_draw_password())
+        wf.add_secret(name=PASSWORD_SECRET, value=_draw_password())
 
         env_vars = {
             "METHOD": "create",
-            "DB_ENGINE": workflow.db_engine,
-            "DB_ENDPOINT": workflow.db_endpoint,
-            "DB_PORT": workflow.db_port,
-            "DB_NAME": workflow.db_name,
-            "DB_LEVEL": workflow.level,
+            "DB_ENGINE": wf.vars.db_engine,
+            "DB_ENDPOINT": wf.vars.db_endpoint,
+            "DB_PORT": wf.vars.db_port,
+            "DB_NAME": wf.vars.db_name,
+            "DB_LEVEL": wf.vars.level,
             "DB_USER": db_user,
             "DB_PASSWORD": f"secret:::{PASSWORD_SECRET}",
             **admin_login_env,
         }
 
-        workflow.add_groups_to_host(display=True,
-                                    human_description=f"Create database user {db_user} on {workflow.db_endpoint}",
-                                    env_vars=json.dumps(env_vars),
-                                    hostname=workflow.host,
-                                    install_name=workflow.install_name,
-                                    groups=workflow.db_user_group)
+        wf.add_groups_to_host(display=True,
+                              human_description=f"Create database user {db_user} on {wf.vars.db_endpoint}",
+                              env_vars=json.dumps(env_vars),
+                              hostname=wf.vars.host,
+                              install_name=wf.vars.install_name,
+                              groups=wf.db_user_group)
 
         # The host order's child runs the script; the job settles only after
         # it, so the record job's on_success edge follows the script.
-        return workflow.wait_all()
+        return wf.wait_all()
 
     def run_record(self):
-        workflow = self.workflow
-
-        workflow.init_variables()
-
-        _check_grant(workflow)
-
-        workflow.verify_variables()
+        wf = self.wf
+        self._declare_common_inputs()
+        _check_grant(wf)
+        wf.verify_variables()
 
         # name is the role name rule of every other kind, so the row's _id is
         # the one QHost's access-session reads by primary key, although this
         # kind has no role.
-        return workflow.record_resource(values={
+        return wf.record_resource(values={
             "resource_type": "access_grant",
             "provider": "aws",
-            "name": f"config0-access-{workflow.grant_id}",
-            "grant_id": workflow.grant_id,
-            "grantee_owner_id": workflow.grantee_owner_id,
-            "level": workflow.level,
-            "end_time": workflow.end_time,
+            "name": f"config0-access-{wf.vars.grant_id}",
+            "grant_id": wf.vars.grant_id,
+            "grantee_owner_id": wf.vars.grantee_owner_id,
+            "level": wf.vars.level,
+            "end_time": wf.vars.end_time,
             "target_kind": TARGET_KIND,
-            "target_name": workflow.db_endpoint,
-            "db_engine": workflow.db_engine,
-            "db_endpoint": workflow.db_endpoint,
-            "db_port": workflow.db_port,
-            "db_name": workflow.db_name,
-            "host": workflow.host,
-            "install_name": workflow.install_name,
-            "db_user": _db_user(workflow),
-            "aws_account_id": workflow.aws_account_id,
-            "region": workflow.aws_default_region,
-            "workflow_fqn": workflow.workflowargs["workflow"],
+            "target_name": wf.vars.db_endpoint,
+            "db_engine": wf.vars.db_engine,
+            "db_endpoint": wf.vars.db_endpoint,
+            "db_port": wf.vars.db_port,
+            "db_name": wf.vars.db_name,
+            "host": wf.vars.host,
+            "install_name": wf.vars.install_name,
+            "db_user": _db_user(wf),
+            "aws_account_id": wf.vars.aws_account_id,
+            "region": wf.vars.aws_default_region,
+            "workflow_fqn": wf.workflowargs["workflow"],
         })
 
     def run(self):

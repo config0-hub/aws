@@ -21,16 +21,16 @@ from config0_publisher.terraform import TFConstructor
 def _find_key_row(workflow, resource_type):
     """Return the only matching key record, or None to try the next source."""
     rows = workflow.get_resource(resource_type=resource_type,
-                                 name=workflow.key_name)
+                                 name=workflow.vars.key_name)
 
     if len(rows) > 1:
         raise Exception(f"expected at most one {resource_type} named "
-                        f"{workflow.key_name}, found {len(rows)}")
+                        f"{workflow.vars.key_name}, found {len(rows)}")
 
     if not rows:
         return None
 
-    workflow.logger.debug(f"found public key {resource_type} {workflow.key_name}")
+    workflow.logger.debug(f"found public key {resource_type} {workflow.vars.key_name}")
     return rows[0]
 
 
@@ -60,73 +60,44 @@ def _get_ssh_public_key(workflow):
     raise Exception("could not retrieve public key/public key hash from query")
 
 
-def run(workflowargs):
+def run(wf):
     """Import a public key from arguments, input variables or a resource record."""
-    workflow = newWorkflow(workflowargs)
-    workflow.archive.run_timeout = 600
 
-    workflow.parse.add_optional(key="key_name",
-                                tags="tfvar,db",
-                                types="str")
+    wf.run_timeout = 600
 
-    workflow.parse.add_optional(key="name",
-                                tags="tfvar,db",
-                                types="str")
+    wf.optional("key_name", tags="tfvar,db", types="str")
+    name = wf.optional("name", tags="tfvar,db", types="str")
+    wf.optional("public_key", tags="tfvar", types="str")
+    wf.optional("aws_default_region", default="eu-west-1", tags="tfvar,resource,db,tf_exec_env", types="str")
 
-    workflow.parse.add_optional(key="public_key",
-                                tags="tfvar",
-                                types="str")
+    wf.add_execgroup("config0-hub:::aws::ssh_key_upload", "tf_execgroup")
+    wf.add_subworkflow('config0-hub:::config0_core::tf_executor')
 
-    workflow.parse.add_optional(key="aws_default_region",
-                                default="eu-west-1",
-                                tags="tfvar,resource,db,tf_exec_env",
-                                types="str")
+    if not wf.get_attr("key_name") and wf.get_attr("name"):
+        wf.set_variable("key_name", name, tags="tfvar,db", types="str")
 
-    workflow.add_execgroup("config0-hub:::aws::ssh_key_upload",
-                           "tf_execgroup")
-
-    workflow.add_subworkflow('config0-hub:::config0_core::tf_executor')
-
-    workflow.init_variables()
-    workflow.init_execgroups()
-    workflow.init_subworkflows()
-
-    if not workflow.get_attr("key_name") and workflow.get_attr("name"):
-        workflow.set_variable("key_name",
-                              workflow.name,
-                              tags="tfvar,db",
-                              types="str")
-
-    if not workflow.get_attr("key_name"):
+    if not wf.get_attr("key_name"):
         msg = "key_name or name variable has to be set"
         raise Exception(msg)
 
-    if not workflow.get_attr("public_key") and workflow.inputvars.get("public_key"):
-        workflow.logger.debug("public key found in inputvars")
-        workflow.set_variable("public_key",
-                              workflow.inputvars["public_key"],
-                              tags="tfvar",
-                              types="str")
-    elif not workflow.get_attr("public_key"):
-        workflow.logger.debug("public key found in resources table")
-        _public_key = _get_ssh_public_key(workflow)
-        workflow.set_variable("public_key",
-                              _public_key,
-                              tags="tfvar",
-                              types="str")
+    if not wf.get_attr("public_key") and wf.inputvars.get("public_key"):
+        wf.logger.debug("public key found in inputvars")
+        wf.set_variable("public_key", wf.inputvars["public_key"], tags="tfvar", types="str")
+    elif not wf.get_attr("public_key"):
+        wf.logger.debug("public key found in resources table")
+        _public_key = _get_ssh_public_key(wf)
+        wf.set_variable("public_key", _public_key, tags="tfvar", types="str")
 
-    if not workflow.get_attr("public_key"):
+    if not wf.get_attr("public_key"):
         msg = "public_key is missing"
         raise Exception(msg)
 
-    tf = TFConstructor(workflow=workflow,
+    tf = TFConstructor(workflow=wf,
                        provider="aws",
-                       execgroup_name=workflow.tf_execgroup.name,
-                       resource_name=workflow.key_name,
+                       execgroup_name=wf.execgroups.tf_execgroup.name,
+                       resource_name=wf.vars.key_name,
                        resource_type="ssh_public_key")
 
-    tf.include(values={"public_key_hash": workflow.public_key})
+    tf.include(values={"public_key_hash": wf.vars.public_key})
 
-    workflow.tf_executor.insert(display=True, **tf.get())
-
-    return workflow.get_results()
+    wf.workflows.tf_executor.insert(display=True, **tf.get())

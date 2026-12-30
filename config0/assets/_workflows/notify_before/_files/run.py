@@ -27,28 +27,25 @@ def _will_ask(workflow):
     return workflow.interactive == "yes" and score < workflow.threshold
 
 
-def run(workflowargs):
-    workflow = newWorkflow(workflowargs)
-    workflow.parse.add_required(key="before", types="str", choices=["interactive", "ask"])
-    workflow.parse.add_required(key="app_url", types="str")
-    workflow.parse.add_required(key="notify_set_name", types="str")
-    workflow.parse.add_required(key="answer_wait_seconds", types="int")
-    workflow.parse.add_optional(key="attempt_group_id", types="str")
-    workflow.parse.add_optional(key="attempt", types="int")
-    workflow.parse.add_optional(key="interactive", types="str", default="no", choices=["yes", "no"])
-    workflow.parse.add_optional(key="threshold", types="int")
-    workflow.add_script("config0-hub:::aws::ai-workflow-connection", "connection")
-    workflow.init_variables()
-    workflow.init_scripts()
+def run(wf):
+    before = wf.required("before", types="str", choices=["interactive", "ask"])
+    app_url = wf.required("app_url", types="str")
+    notify_set_name = wf.required("notify_set_name", types="str")
+    answer_wait_seconds = wf.required("answer_wait_seconds", types="int")
+    wf.optional("attempt_group_id", types="str")
+    wf.optional("attempt", types="int")
+    wf.optional("interactive", types="str", default="no", choices=["yes", "no"])
+    wf.optional("threshold", types="int")
 
-    if workflow.answer_wait_seconds <= 0:
+    wf.add_script("config0-hub:::aws::ai-workflow-connection", "connection")
+
+    if answer_wait_seconds <= 0:
         raise ValueError("answer_wait_seconds must be positive")
-    if workflow.before == "ask" and not _will_ask(workflow):
-        return workflow.get_results()
-    env = {"AI_CONNECTION": "notify", "AI_SET_NAME": workflow.notify_set_name,
-           "AI_RUN_URL": f"{workflow.app_url.rstrip('/')}/runs/{workflow.run_id}",
-           "AI_WINDOW": str(workflow.answer_wait_seconds)}
-    workflow.connection.run(env_vars=env, timeout=60, retries=1,
-                            attempt_group_id=workflow.get_attr("attempt_group_id"), attempt=workflow.get_attr("attempt"),
-                            display=True, human_description="Send the run link and answer window")
-    return workflow.get_results()
+    if before == "ask" and not _will_ask(wf):
+        return
+    env = {"AI_CONNECTION": "notify", "AI_SET_NAME": notify_set_name,
+           "AI_RUN_URL": f"{app_url.rstrip('/')}/runs/{wf.run_id}",
+           "AI_WINDOW": str(answer_wait_seconds)}
+    wf.scripts.connection.run(env_vars=env, timeout=60, retries=1,
+                              attempt_group_id=wf.get_attr("attempt_group_id"), attempt=wf.get_attr("attempt"),
+                              display=True, human_description="Send the run link and answer window")

@@ -58,76 +58,74 @@ For install or startup failure return failed. If testing cannot finish return un
 return workflows [] and a reason within 300 characters. Scenario steps follow in order:\n"""
 
 
-def run(workflowargs):
-    workflow = newWorkflow(workflowargs)
-    workflow.parse.add_required(key="attempt_group_id", types="str")
-    workflow.parse.add_required(key="attempt", types="int")
-    workflow.parse.add_required(key="task_name", types="str")
-    workflow.parse.add_required(key="check_name", types="str")
-    workflow.parse.add_required(key="hostname", types="str")
-    workflow.parse.add_required(key="artifact_prefix", types="str")
-    workflow.parse.add_required(key="repository_url", types="str")
-    workflow.parse.add_required(key="repository_credential_set_name", types="str")
-    workflow.parse.add_optional(key="tester_adapter", types="str", default="claude", choices=["claude", "pi"])
-    workflow.parse.add_optional(key="tester_model", types="str", default="claude-sonnet-5-5")
-    workflow.parse.add_optional(key="tester_key_set_name", types="str", default="CLAUDE_CODE_OAUTH_TOKEN")
-    workflow.parse.add_optional(key="scenarios", types="str")
-    workflow.parse.add_optional(key="browser_task", types="str")
-    workflow.parse.add_optional(key="workflow_steps", types="str")
-    workflow.add_script("config0-hub:::aws::zeeter-check", "checker")
-    workflow.init_variables()
-    workflow.init_scripts()
+def run(wf):
+    attempt_group_id = wf.required("attempt_group_id", types="str")
+    attempt = wf.required("attempt", types="int")
+    task_name = wf.required("task_name", types="str")
+    check_name = wf.required("check_name", types="str")
+    hostname = wf.required("hostname", types="str")
+    artifact_prefix = wf.required("artifact_prefix", types="str")
+    repository_url = wf.required("repository_url", types="str")
+    repository_credential_set_name = wf.required("repository_credential_set_name", types="str")
+    tester_adapter = wf.optional("tester_adapter", types="str", default="claude", choices=["claude", "pi"])
+    tester_model = wf.optional("tester_model", types="str", default="claude-sonnet-5-5")
+    tester_key_set_name = wf.optional("tester_key_set_name", types="str", default="CLAUDE_CODE_OAUTH_TOKEN")
+    scenarios = wf.optional("scenarios", types="str")
+    wf.optional("browser_task", types="str")
+    wf.optional("workflow_steps", types="str")
 
-    keys = ADAPTER_KEY_SETS[workflow.tester_adapter]
-    if workflow.tester_key_set_name not in keys:
-        raise ValueError(f"{workflow.tester_adapter} takes the key set {' or '.join(keys)}, not {workflow.tester_key_set_name!r}")
-    if workflow.get_attr("scenarios"):
-        task = SCENARIO_TASK + workflow.scenarios
-        steps = {name: len(actions) for name, actions in json.loads(workflow.scenarios).items()}
+    wf.add_script("config0-hub:::aws::zeeter-check", "checker")
+
+    keys = ADAPTER_KEY_SETS[tester_adapter]
+    if tester_key_set_name not in keys:
+        raise ValueError(f"{tester_adapter} takes the key set {' or '.join(keys)}, not {tester_key_set_name!r}")
+    if wf.get_attr("scenarios"):
+        task = SCENARIO_TASK + scenarios
+        steps = {name: len(actions) for name, actions in json.loads(scenarios).items()}
     else:
-        task, steps = workflow.browser_task, json.loads(workflow.workflow_steps)
+        # Read these only in this branch so a missing input keeps its original error.
+        task, steps = wf.browser_task, json.loads(wf.workflow_steps)
     if not task or not steps or min(steps.values()) < 1:
         raise ValueError("The browser needs a task and nonempty workflows")
-    group = workflow.get_resource(match={"_id": workflow.attempt_group_id},
-                                  must_be_one=True, overlay_tfstate=False)[0]
-    if group["attempt"] != workflow.attempt or group["name"] != workflow.task_name:
+    group = wf.get_resource(match={"_id": attempt_group_id},
+                            must_be_one=True, overlay_tfstate=False)[0]
+    if group["attempt"] != attempt or group["name"] != task_name:
         raise ValueError("Browser check does not match the task and current attempt")
-    entry = next(item for item in group["attempts"] if item["attempt"] == workflow.attempt)
+    entry = next(item for item in group["attempts"] if item["attempt"] == attempt)
     if entry.get("outcome") == "failed":
-        return workflow.get_results()
+        return
     head = (entry["work"].get("diff_range") or {}).get("head")
 
-    name = f"{workflow.task_name}-{workflow.attempt}-test-{workflow.check_name}"
+    name = f"{task_name}-{attempt}-test-{check_name}"
     if head:
         # Judge submit checks out the attempt branch without pushing. Its normal
         # evaluation would write an extra judge area instead of a check result.
         # Wait for the tester to settle, not for it to succeed.
-        workflow.set_parallel(attempt_group_id=workflow.attempt_group_id, attempt=workflow.attempt)
+        wf.set_parallel(attempt_group_id=attempt_group_id, attempt=attempt)
         turns, budget = 120, 1.5
-        limits = (f"You have {turns} turns and {budget} USD. Return before either limit.\n" if workflow.tester_adapter == "claude"
+        limits = (f"You have {turns} turns and {budget} USD. Return before either limit.\n" if tester_adapter == "claude"
                   else f"You have {budget} USD. Return before the spending limit.\n")
-        submit = workflow.add_agent_submit_order(
+        submit = wf.add_agent_submit_order(
             arguments={
                 "call": "judge", "call_name": name, "task": limits + BROWSER_SETUP + task, "task_schema": SCHEMA,
-                "adapter": workflow.tester_adapter, "model": workflow.tester_model, "key_set_name": workflow.tester_key_set_name,
-                "hostname": workflow.hostname, "artifact_prefix": workflow.artifact_prefix,
-                "repository_url": workflow.repository_url,
-                "repository_credential_set_name": workflow.repository_credential_set_name,
+                "adapter": tester_adapter, "model": tester_model, "key_set_name": tester_key_set_name,
+                "hostname": hostname, "artifact_prefix": artifact_prefix,
+                "repository_url": repository_url,
+                "repository_credential_set_name": repository_credential_set_name,
                 "max_turns": turns, "max_budget_usd": budget, "phase2complete_timeout": 1800,
             },
-            attempt_group_id=workflow.attempt_group_id, attempt=workflow.attempt,
-            human_description=f'Submit "{name}", attempt {workflow.attempt}',
+            attempt_group_id=attempt_group_id, attempt=attempt,
+            human_description=f'Submit "{name}", attempt {attempt}',
         )
         submit["must_succeed"] = False
-        workflow.unset_parallel()
+        wf.unset_parallel()
 
-    workflow.checker.run(
+    wf.scripts.checker.run(
         env_vars={
-            "AI_CHECK_PATH": json.dumps(["checks", workflow.task_name, workflow.attempt, workflow.check_name]),
+            "AI_CHECK_PATH": json.dumps(["checks", task_name, attempt, check_name]),
             "AI_HEAD": head or "", "AI_TESTER": name, "AI_WORKFLOWS": json.dumps(steps),
-            "AI_OBSERVATIONS": "yes" if workflow.get_attr("scenarios") else "no",
+            "AI_OBSERVATIONS": "yes" if wf.get_attr("scenarios") else "no",
         },
-        attempt_group_id=workflow.attempt_group_id, attempt=workflow.attempt,
+        attempt_group_id=attempt_group_id, attempt=attempt,
         timeout=300, retries=1, display=True, human_description=f'Score "{name}"',
     )
-    return workflow.get_results()

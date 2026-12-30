@@ -57,140 +57,96 @@ def _check_grant(workflow):
         raise ValueError(f'db_name must not contain "%", got "{workflow.db_name}"')
 
 
-def run(workflowargs):
+def run(wf):
     """Create the database user before granting its IAM role permission to connect."""
-    workflow = newWorkflow(workflowargs)
-
-    workflow.parse.add_required(key="grant_id",
-                                tags="tfvar",
-                                types="str")
-
-    workflow.parse.add_required(key="grantee_owner_id",
-                                tags="tfvar",
-                                types="str")
+    grant_id = wf.required("grant_id", tags="tfvar", types="str")
+    grantee_owner_id = wf.required("grantee_owner_id", tags="tfvar", types="str")
 
     # IAM controls login. The script applies the level's database permissions.
-    workflow.parse.add_required(key="level",
-                                tags="tfvar",
-                                types="str",
-                                choices=["connect", "read_only", "read_write"])
-
-    workflow.parse.add_required(key="end_time",
-                                tags="tfvar",
-                                types="str")
-
-    workflow.parse.add_required(key="db_engine",
-                                types="str",
-                                choices=["postgres", "mysql", "mariadb"])
-
-    workflow.parse.add_required(key="db_endpoint",
-                                types="str")
-
-    workflow.parse.add_required(key="db_port",
-                                types="str")
-
-    workflow.parse.add_required(key="db_name",
-                                types="str")
+    level = wf.required("level", tags="tfvar", types="str", choices=["connect", "read_only", "read_write"])
+    end_time = wf.required("end_time", tags="tfvar", types="str")
+    db_engine = wf.required("db_engine", types="str", choices=["postgres", "mysql", "mariadb"])
+    db_endpoint = wf.required("db_endpoint", types="str")
+    db_port = wf.required("db_port", types="str")
+    db_name = wf.required("db_name", types="str")
 
     # the DbiResourceId, or an Aurora cluster's DbClusterResourceId
-    workflow.parse.add_required(key="db_resource_id",
-                                tags="tfvar",
-                                types="str")
+    db_resource_id = wf.required("db_resource_id", tags="tfvar", types="str")
 
     # The script runs on an existing host in the database's VPC.
-    workflow.parse.add_required(key="host",
-                                types="str")
+    host = wf.required("host", types="str")
 
     # Select the EventBridge executor installation for the host order.
-    workflow.parse.add_required(key="install_name",
-                                types="str")
+    install_name = wf.required("install_name", types="str")
 
     # Pass the secret ARN from the rds record, not the admin login.
-    workflow.parse.add_required(key="master_user_secret_arn",
-                                types="str")
+    master_user_secret_arn = wf.required("master_user_secret_arn", types="str")
+    aws_default_region = wf.required("aws_default_region", tags="tfvar,db,resource,tf_exec_env", types="str")
+    aws_account_id = wf.required("aws_account_id", tags="tfvar", types="str")
 
-    workflow.parse.add_required(key="aws_default_region",
-                                tags="tfvar,db,resource,tf_exec_env",
-                                types="str")
+    wf.add_execgroup("config0-hub:::aws::rds-access", "tf_execgroup")
+    wf.add_hostgroups("config0-hub:::aws::rds-access-user", "db_user_group")
+    wf.add_subworkflow("config0-hub:::config0_core::tf_executor")
 
-    workflow.parse.add_required(key="aws_account_id",
-                                tags="tfvar",
-                                types="str")
+    _check_grant(wf)
+    _check_master_user_secret_arn(wf)
 
-    workflow.add_execgroup("config0-hub:::aws::rds-access",
-                           "tf_execgroup")
+    wf.vars.timeout = 600
 
-    workflow.add_hostgroups("config0-hub:::aws::rds-access-user",
-                            "db_user_group")
+    wf.verify_variables()
 
-    workflow.add_subworkflow("config0-hub:::config0_core::tf_executor")
-
-    workflow.init_variables()
-    workflow.init_execgroups()
-    workflow.init_hostgroups()
-    workflow.init_subworkflows()
-
-    _check_grant(workflow)
-    _check_master_user_secret_arn(workflow)
-
-    workflow.set_variable("timeout", 600)
-
-    workflow.verify_variables()
-
-    role_name = f"config0-access-{workflow.grant_id}"
+    role_name = f"config0-access-{grant_id}"
     # 19 characters, inside MySQL's 32; the rds-access execgroup's
     # access_policy module derives the same name.
-    db_user = f"c0_{workflow.grant_id[:16]}"
+    db_user = f"c0_{grant_id[:16]}"
 
     env_vars = {
         "METHOD": "create",
-        "DB_ENGINE": workflow.db_engine,
-        "DB_ENDPOINT": workflow.db_endpoint,
-        "DB_PORT": workflow.db_port,
-        "DB_NAME": workflow.db_name,
-        "DB_LEVEL": workflow.level,
+        "DB_ENGINE": db_engine,
+        "DB_ENDPOINT": db_endpoint,
+        "DB_PORT": db_port,
+        "DB_NAME": db_name,
+        "DB_LEVEL": level,
         "DB_USER": db_user,
-        "DB_MASTER_USER_SECRET_ARN": workflow.master_user_secret_arn,
+        "DB_MASTER_USER_SECRET_ARN": master_user_secret_arn,
     }
 
-    workflow.add_groups_to_host(display=True,
-                                human_description=f"Create database user {db_user} on {workflow.db_endpoint}",
-                                env_vars=json.dumps(env_vars),
-                                hostname=workflow.host,
-                                install_name=workflow.install_name,
-                                groups=workflow.db_user_group)
+    wf.add_groups_to_host(display=True,
+                          human_description=f"Create database user {db_user} on {db_endpoint}",
+                          env_vars=json.dumps(env_vars),
+                          hostname=host,
+                          install_name=install_name,
+                          groups=wf.db_user_group)
 
     # The host order's child runs the script; the role waits for it.
-    workflow.wait_all()
+    wf.wait_all()
 
-    tf = TFConstructor(workflow=workflow,
+    tf = TFConstructor(workflow=wf,
                        provider="aws",
-                       execgroup_name=workflow.tf_execgroup.name,
+                       execgroup_name=wf.execgroups.tf_execgroup.name,
                        resource_name=role_name,
                        resource_type="access_grant")
 
     tf.include(values={
-        "grant_id": workflow.grant_id,
-        "grantee_owner_id": workflow.grantee_owner_id,
-        "level": workflow.level,
-        "end_time": workflow.end_time,
+        "grant_id": grant_id,
+        "grantee_owner_id": grantee_owner_id,
+        "level": level,
+        "end_time": end_time,
         "role_name": role_name,
-        "role_arn": f"arn:aws:iam::{workflow.aws_account_id}:role/{role_name}",
+        "role_arn": f"arn:aws:iam::{aws_account_id}:role/{role_name}",
         "target_kind": TARGET_KIND,
-        "target_name": workflow.db_endpoint,
-        "db_engine": workflow.db_engine,
-        "db_endpoint": workflow.db_endpoint,
-        "db_port": workflow.db_port,
-        "db_name": workflow.db_name,
-        "db_resource_id": workflow.db_resource_id,
-        "host": workflow.host,
-        "install_name": workflow.install_name,
+        "target_name": db_endpoint,
+        "db_engine": db_engine,
+        "db_endpoint": db_endpoint,
+        "db_port": db_port,
+        "db_name": db_name,
+        "db_resource_id": db_resource_id,
+        "host": host,
+        "install_name": install_name,
         "db_user": db_user,
-        "aws_account_id": workflow.aws_account_id,
-        "region": workflow.aws_default_region,
-        "workflow_fqn": workflow.workflowargs["workflow"],
+        "aws_account_id": aws_account_id,
+        "region": aws_default_region,
+        "workflow_fqn": wf.workflowargs["workflow"],
     })
 
-    workflow.tf_executor.insert(display=True, **tf.get())
-
-    return workflow.get_results()
+    wf.workflows.tf_executor.insert(display=True, **tf.get())

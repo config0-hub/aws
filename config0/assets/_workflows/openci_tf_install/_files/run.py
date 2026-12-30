@@ -49,74 +49,6 @@ class Main(newSchedWorkflow):
     def __init__(self, workflowargs):
         newSchedWorkflow.__init__(self, workflowargs)
 
-        # Identity of the add-on placement (saas-api supplies these when it
-        # places the order). The PAT is deliberately NOT a workflow argument:
-        # arguments persist on QHost rows and exec orders, so the token rides
-        # only the dispatch blob's secret channel (saas_params gitops_token).
-        # The hub renders it into the encrypted run env as GITOPS_TOKEN; the
-        # child process inherits it in memory and reseals it for engine execution.
-        self.parse.add_required(key="repo", types="str")                 # owner/repo
-        self.parse.add_required(key="ghcr_image", types="str")           # ghcr.io/...@sha256:<digest>
-        self.parse.add_required(key="image_tag", types="str")            # the release IMAGE_VERSION
-        self.parse.add_required(key="workflow_id", types="str")
-        self.parse.add_required(key="attempt_id", types="str")
-        self.parse.add_required(key="owner_id", types="str")
-        # The tenant hub account's alias — one path segment of the decision-26
-        # state key; the record stage promotes it onto the addon record
-        # (the run-definition-dispatch identity contract, run_definition_lib/gitops.py).
-        self.parse.add_required(key="account_alias", types="str")
-        # The tenant executor role ARNs (config0-executor-local +
-        # config0-executor-remote, comma-separated) that openci-tf's
-        # api_caller_policy_json must authorize for plan|drift|report.
-        # Required: an install without them deploys an EMPTY caller policy and
-        # every day-2 read action is refused.
-        self.parse.add_required(key="api_caller_role_arns", types="str")
-
-        # Tenant plumbing: engine name and state bucket come from the hub
-        # record via saas-api; the bucket falls back to the worker-derived
-        # tenant hub bucket when not supplied.
-        self.parse.add_optional(key="engine_name", default="config0-xe", types="str")
-        self.parse.add_optional(key="remote_stateful_bucket", default=None, types="str")
-
-        # NOT "run_definition_name": Workflow.__init__ sets a real ``run_definition_name``
-        # instance attribute (= cluster, "" on addon runs) that shadows any
-        # parsed key of that name (__getattr__ never fires), so a workflow-declared
-        # run_definition_name silently reads "" - the attempt-13 register failure.
-        self.parse.add_optional(key="openci_tf_project", default="openci-tf", types="str")
-        self.parse.add_optional(key="install_name", default="main", types="str")
-        self.parse.add_optional(key="aws_default_region", default="ap-northeast-1", types="str")
-
-        # trigger_id is optional at the surface: saas-api normally passes it;
-        # a missing trigger_id derives a deterministic id below (best guess per
-        # the plan's guiding rule, corrected while running the user story).
-        self.parse.add_optional(key="trigger_id", default=None, types="str")
-
-        # The pinned openci-tf source every stage fetches (the tofu stages
-        # clone it in CodeBuild; the Lambda-side register stage downloads the
-        # commit's archive tarball, no git there).
-        self.parse.add_optional(key="openci_tf_repo_url",
-                                default="https://github.com/config0-hub/openci-tf.git",
-                                types="str")
-        self.parse.add_optional(
-            key="openci_tf_git_ref",
-            default="7a9978c2b84fb109570c110bbeb7be6f5d9403ef",
-            types="str",
-        )
-
-        # codebuild framing for the image copy and the tofu stages (mirrors
-        # ssm_ec2_exec_eventbridge_install's lambda_build order)
-        self.parse.add_optional(key="build_timeout", types="int", default=1200)
-        # CodeBuild compute size for the image copy and the tofu stages (AWS
-        # values: BUILD_GENERAL1_SMALL|MEDIUM|LARGE|XLARGE|2XLARGE); no
-        # default, the engine's own project default applies when unset.
-        self.parse.add_optional(key="compute_type", types="str")
-        # openci-tf needs tofu >= 1.10 (S3 native lock file); the engine image
-        # pins an older one, so the tofu stages install this release themselves.
-        # Default = the newest OpenTofu release (openci-tf's Dockerfile.test pins 1.12.6).
-        self.parse.add_optional(key="tofu_version", types="str", default="1.13.11")
-        self.parse.add_optional(key="cloud_tags_hash", default='null')
-        self.parse.add_optional(key="share_dir", default="/var/tmp/share")
-
         # declare execution groups
         self.workflow.add_execgroup("config0-hub:::aws::openci-tf-addon",
                                     "addon_execgroup")
@@ -125,40 +57,105 @@ class Main(newSchedWorkflow):
         self.workflow.add_execgroup("config0-hub:::aws::openci-tf-addon-tofu",
                                     "tofu_execgroup")
 
-        self.workflow.init_execgroups()
+    def _declare_common_inputs(self):
+        wf = self.wf
+
+        # Identity of the add-on placement (saas-api supplies these when it
+        # places the order). The PAT is deliberately NOT a workflow argument:
+        # arguments persist on QHost rows and exec orders, so the token rides
+        # only the dispatch blob's secret channel (saas_params gitops_token).
+        # The hub renders it into the encrypted run env as GITOPS_TOKEN; the
+        # child process inherits it in memory and reseals it for engine execution.
+        wf.required("repo", types="str")  # owner/repo
+        wf.required("ghcr_image", types="str")  # ghcr.io/...@sha256:<digest>
+        wf.required("image_tag", types="str")  # the release IMAGE_VERSION
+        wf.required("workflow_id", types="str")
+        wf.required("attempt_id", types="str")
+        wf.required("owner_id", types="str")
+        # The tenant hub account's alias — one path segment of the decision-26
+        # state key; the record stage promotes it onto the addon record
+        # (the run-definition-dispatch identity contract, run_definition_lib/gitops.py).
+        wf.required("account_alias", types="str")
+        # The tenant executor role ARNs (config0-executor-local +
+        # config0-executor-remote, comma-separated) that openci-tf's
+        # api_caller_policy_json must authorize for plan|drift|report.
+        # Required: an install without them deploys an EMPTY caller policy and
+        # every day-2 read action is refused.
+        wf.required("api_caller_role_arns", types="str")
+
+        # Tenant plumbing: engine name and state bucket come from the hub
+        # record via saas-api; the bucket falls back to the worker-derived
+        # tenant hub bucket when not supplied.
+        wf.optional("engine_name", default="config0-xe", types="str")
+        wf.optional("remote_stateful_bucket", default=None, types="str")
+
+        # NOT "run_definition_name": Workflow.__init__ sets a real ``run_definition_name``
+        # instance attribute (= cluster, "" on addon runs) that shadows any
+        # parsed key of that name (__getattr__ never fires), so a workflow-declared
+        # run_definition_name silently reads "" - the attempt-13 register failure.
+        wf.optional("openci_tf_project", default="openci-tf", types="str")
+        wf.optional("install_name", default="main", types="str")
+        wf.optional("aws_default_region", default="ap-northeast-1", types="str")
+
+        # trigger_id is optional at the surface: saas-api normally passes it;
+        # a missing trigger_id derives a deterministic id below (best guess per
+        # the plan's guiding rule, corrected while running the user story).
+        wf.optional("trigger_id", default=None, types="str")
+
+        # The pinned openci-tf source every stage fetches (the tofu stages
+        # clone it in CodeBuild; the Lambda-side register stage downloads the
+        # commit's archive tarball, no git there).
+        wf.optional("openci_tf_repo_url",
+                    default="https://github.com/config0-hub/openci-tf.git",
+                    types="str")
+        wf.optional(
+            "openci_tf_git_ref",
+            default="7a9978c2b84fb109570c110bbeb7be6f5d9403ef",
+            types="str",
+        )
+
+        # codebuild framing for the image copy and the tofu stages (mirrors
+        # ssm_ec2_exec_eventbridge_install's lambda_build order)
+        wf.optional("build_timeout", types="int", default=1200)
+        # CodeBuild compute size for the image copy and the tofu stages (AWS
+        # values: BUILD_GENERAL1_SMALL|MEDIUM|LARGE|XLARGE|2XLARGE); no
+        # default, the engine's own project default applies when unset.
+        wf.optional("compute_type", types="str")
+        # openci-tf needs tofu >= 1.10 (S3 native lock file); the engine image
+        # pins an older one, so the tofu stages install this release themselves.
+        # Default = the newest OpenTofu release (openci-tf's Dockerfile.test pins 1.12.6).
+        wf.optional("tofu_version", types="str", default="1.13.11")
+        wf.optional("cloud_tags_hash", default='null')
+        wf.optional("share_dir", default="/var/tmp/share")
 
     def _init_common(self):
         """Derive the values every stage shares."""
         import hashlib
         import re
 
-        if not self.workflow.remote_stateful_bucket:
-            self.workflow.set_variable("remote_stateful_bucket",
-                                       self.workflow.bucket_names["stateful"])
+        wf = self.wf
+        if not wf.vars.remote_stateful_bucket:
+            wf.vars.remote_stateful_bucket = wf.bucket_names["stateful"]
 
-        gh_owner, gh_repo = self.workflow.repo.split("/", 1)
+        gh_owner, gh_repo = wf.vars.repo.split("/", 1)
 
         # Clone-token SSM path (plan "Token" contract):
         # name = slug(owner_id-owner-repo)[:40] + "-" + sha256(owner_id/owner/repo)[:8]
         slug = re.sub(r"[^a-z0-9]+", "-",
-                      f"{self.workflow.owner_id}-{gh_owner}-{gh_repo}".lower()).strip("-")
+                      f"{wf.vars.owner_id}-{gh_owner}-{gh_repo}".lower()).strip("-")
         digest = hashlib.sha256(
-            f"{self.workflow.owner_id}/{gh_owner}/{gh_repo}".encode()).hexdigest()[:8]
-        self.workflow.set_variable("clone_token_ssm_path",
-                                   f"/openci-tf/clone-token/{slug[:40]}-{digest}")
+            f"{wf.vars.owner_id}/{gh_owner}/{gh_repo}".encode()).hexdigest()[:8]
+        wf.vars.clone_token_ssm_path = f"/openci-tf/clone-token/{slug[:40]}-{digest}"
 
-        if not self.workflow.trigger_id:
-            self.workflow.set_variable(
-                "trigger_id",
-                hashlib.sha256(
-                    f"openci-tf-trigger:{self.workflow.owner_id}/{self.workflow.repo}".encode()
-                ).hexdigest()[:16])
+        if not wf.vars.trigger_id:
+            wf.vars.trigger_id = hashlib.sha256(
+                f"openci-tf-trigger:{wf.vars.owner_id}/{wf.vars.repo}".encode()
+            ).hexdigest()[:16]
 
         # Deterministic addon-record id (one openci-tf install per account) —
         # the same recipe the config0_cli addon-record builder applies. It is
         # ALSO the addon_id stamped on every row the install creates.
-        self.workflow.set_variable("addon_resource_id",
-                                   hashlib.md5(b"addon:openci_tf").hexdigest())
+        wf.vars.addon_resource_id = hashlib.md5(b"addon:openci_tf").hexdigest()
 
     def _record_addon_row(self, resource_type, key, name, **fields):
         """Record one typed add-on resource row inline (idempotent upsert).
@@ -171,7 +168,8 @@ class Main(newSchedWorkflow):
         """
         import hashlib
 
-        addon_id = self.workflow.addon_resource_id
+        wf = self.wf
+        addon_id = wf.vars.addon_resource_id
         values = {
             "_id": hashlib.md5(
                 f"addon_resource:{addon_id}:{resource_type}:{key}".encode()
@@ -181,10 +179,10 @@ class Main(newSchedWorkflow):
             "addon": "openci_tf",
             "name": name,
             "provider": "openci-tf",
-            "region": self.workflow.aws_default_region,
+            "region": wf.vars.aws_default_region,
         }
         values.update(fields)
-        self.workflow.record_resource(values=values)
+        wf.record_resource(values=values)
 
     def _stage_stateful_id(self, stage):
         """The CodeBuild stage's own execution identity.
@@ -206,52 +204,55 @@ class Main(newSchedWorkflow):
         """
         import hashlib
 
+        wf = self.wf
         seed = (
-            f"openci-tf:{self.workflow.owner_id}:{self.workflow.repo}:"
-            f"{self.workflow.install_name}:{self.workflow.aws_default_region}:{stage}"
+            f"openci-tf:{wf.vars.owner_id}:{wf.vars.repo}:"
+            f"{wf.vars.install_name}:{wf.vars.aws_default_region}:{stage}"
         )
         return hashlib.md5(seed.encode()).hexdigest()[:16]
 
     def _stage_env_vars(self, stage):
         """The engine-side environment one openci-tf-addon stage order carries."""
+        wf = self.wf
         env_vars = {
             "STAGE": stage,
-            "OPENCI_TF_REGION": self.workflow.aws_default_region,
-            "OPENCI_TF_PROJECT": self.workflow.openci_tf_project,
-            "OPENCI_TF_REPO_URL": self.workflow.openci_tf_repo_url,
-            "OPENCI_TF_GIT_REF": self.workflow.openci_tf_git_ref,
-            "STATE_BUCKET": self.workflow.remote_stateful_bucket,
-            "ENGINE_NAME": self.workflow.engine_name,
-            "TRIGGER_ID": self.workflow.trigger_id,
-            "GITOPS_REPO": self.workflow.repo,
-            "ACCOUNT_ALIAS": self.workflow.account_alias,
-            "CLONE_TOKEN_SSM_PATH": self.workflow.clone_token_ssm_path,
-            "ADDON_ID": self.workflow.addon_resource_id,
+            "OPENCI_TF_REGION": wf.vars.aws_default_region,
+            "OPENCI_TF_PROJECT": wf.vars.openci_tf_project,
+            "OPENCI_TF_REPO_URL": wf.vars.openci_tf_repo_url,
+            "OPENCI_TF_GIT_REF": wf.vars.openci_tf_git_ref,
+            "STATE_BUCKET": wf.vars.remote_stateful_bucket,
+            "ENGINE_NAME": wf.vars.engine_name,
+            "TRIGGER_ID": wf.vars.trigger_id,
+            "GITOPS_REPO": wf.vars.repo,
+            "ACCOUNT_ALIAS": wf.vars.account_alias,
+            "CLONE_TOKEN_SSM_PATH": wf.vars.clone_token_ssm_path,
+            "ADDON_ID": wf.vars.addon_resource_id,
             # ALWAYS forwarded (required argument): an empty caller policy
             # would refuse every day-2 plan|drift|report call.
-            "API_CALLER_ROLE_ARNS": self.workflow.api_caller_role_arns,
-            "AWS_DEFAULT_REGION": self.workflow.aws_default_region
+            "API_CALLER_ROLE_ARNS": wf.vars.api_caller_role_arns,
+            "AWS_DEFAULT_REGION": wf.vars.aws_default_region
         }
         return env_vars
 
     def _insert_stage(self, stage, timeout, extra_env_vars=None, human_description=None):
         import json
 
+        wf = self.wf
         env_vars = self._stage_env_vars(stage)
         if extra_env_vars:
             env_vars.update(extra_env_vars)
 
         inputargs = {
-            "name": f"openci-tf-{self.workflow.install_name}-{stage}",
+            "name": f"openci-tf-{wf.vars.install_name}-{stage}",
             "env_vars": json.dumps(env_vars),
             "timeout": timeout
         }
-        if self.workflow.cloud_tags_hash:
-            inputargs["cloud_tags_hash"] = self.workflow.cloud_tags_hash
+        if wf.vars.cloud_tags_hash:
+            inputargs["cloud_tags_hash"] = wf.vars.cloud_tags_hash
         if human_description:
             inputargs["human_description"] = human_description
 
-        self.workflow.addon_execgroup.insert(**inputargs)
+        wf.execgroups.addon_execgroup.insert(**inputargs)
 
     def _insert_tofu_stage(self, stage, build_timeout, human_description):
         """One CodeBuild order running openci-tf-addon-tofu.py for a tofu stage.
@@ -263,16 +264,17 @@ class Main(newSchedWorkflow):
         import json
         import os
 
+        wf = self.wf
         stateful_id = self._stage_stateful_id(stage)
-        run_share_dir = os.path.join(self.workflow.share_dir, stateful_id)
+        run_share_dir = os.path.join(wf.vars.share_dir, stateful_id)
 
         build_envs = self._stage_env_vars(stage)
         build_envs.update({
             "METHOD": "create",
-            "TOFU_VERSION": self.workflow.tofu_version,
+            "TOFU_VERSION": wf.vars.tofu_version,
             "STATEFUL_ID": stateful_id,
-            "TMP_BUCKET": self.workflow.tmp_bucket,
-            "SHARE_DIR": self.workflow.share_dir,
+            "TMP_BUCKET": wf.tmp_bucket,
+            "SHARE_DIR": wf.vars.share_dir,
             "WORKING_SUBDIR": "var/tmp/openci-tf",
             "RUN_SHARE_DIR": run_share_dir,
             "CHROOTFILES_DEST_DIR": run_share_dir,
@@ -280,64 +282,66 @@ class Main(newSchedWorkflow):
             "SCRIPT_NAME": "openci-tf-addon-tofu.py",
             "BUILD_TIMEOUT": build_timeout,
         })
-        if self.workflow.get_attr("compute_type"):
-            build_envs["BUILD_COMPUTE_TYPE"] = self.workflow.compute_type
+        if wf.get_attr("compute_type"):
+            build_envs["BUILD_COMPUTE_TYPE"] = wf.vars.compute_type
 
         env_vars = {
-            "CODEBUILD_PARAMS_HASH": self.workflow.serialize({
+            "CODEBUILD_PARAMS_HASH": wf.serialize({
                 "env_vars": build_envs,
                 "build_env_vars": build_envs}, json=False),
             "CHROOTFILES_DEST_DIR": run_share_dir,
-            "AWS_DEFAULT_REGION": self.workflow.aws_default_region,
+            "AWS_DEFAULT_REGION": wf.vars.aws_default_region,
             "WORKING_DIR": run_share_dir,
             "APP_NAME": "openci-tf",
             "APP_DIR": "var/tmp/openci-tf"
         }
 
         inputargs = {
-            "name": f"openci-tf-{self.workflow.install_name}-{stage}",
+            "name": f"openci-tf-{wf.vars.install_name}-{stage}",
             "env_vars": json.dumps(env_vars),
             # Build time plus queue/provisioning headroom; the worker mints the
             # target session from this, bounded by the 3600s role-chaining cap.
             "timeout": int(build_timeout) + 600,
             "human_description": human_description
         }
-        if self.workflow.cloud_tags_hash:
-            inputargs["cloud_tags_hash"] = self.workflow.cloud_tags_hash
+        if wf.vars.cloud_tags_hash:
+            inputargs["cloud_tags_hash"] = wf.vars.cloud_tags_hash
 
-        self.workflow.tofu_execgroup.insert(**inputargs)
+        wf.execgroups.tofu_execgroup.insert(**inputargs)
 
     def _notify(self, status, error=None):
         """Emit the gitops status-producer order (`config0 gitops notify`)."""
         import shlex
 
+        wf = self.wf
         parts = [
             "config0", "gitops", "notify",
-            f"workflow_id={self.workflow.workflow_id}",
-            f"owner={self.workflow.owner_id}",
+            f"workflow_id={wf.vars.workflow_id}",
+            f"owner={wf.vars.owner_id}",
             "kind=addon_result",
             "key=openci_tf",
-            f"attempt_id={self.workflow.attempt_id}",
+            f"attempt_id={wf.vars.attempt_id}",
             f"status={status}",
-            f"resource_id={self.workflow.addon_resource_id}",
+            f"resource_id={wf.vars.addon_resource_id}",
         ]
         if error:
             parts.append(f"error={error}")
 
-        self.workflow.add_external_cmd(
+        wf.add_external_cmd(
             cmd=" ".join(shlex.quote(part) for part in parts),
             role="gitops/notifier/execute",
             human_description=f"openci-tf add-on {status} notifier",
             display=True)
 
     def run_ecr(self):
-        self.workflow.init_variables()
-        self.workflow.verify_variables()
+        wf = self.wf
+        self._declare_common_inputs()
+        wf.verify_variables()
         self._init_common()
         self._record_addon_row(
-            "ecr_repository", self.workflow.openci_tf_project,
-            f"ECR repository {self.workflow.openci_tf_project}",
-            repository_name=self.workflow.openci_tf_project,
+            "ecr_repository", wf.vars.openci_tf_project,
+            f"ECR repository {wf.vars.openci_tf_project}",
+            repository_name=wf.vars.openci_tf_project,
         )
         self._insert_tofu_stage(
             "ecr", 900,
@@ -349,68 +353,70 @@ class Main(newSchedWorkflow):
         import json
         import os
 
-        self.workflow.init_variables()
-        self.workflow.verify_variables()
+        wf = self.wf
+        self._declare_common_inputs()
+        wf.verify_variables()
         self._init_common()
 
         stateful_id = self._stage_stateful_id("image-copy")
-        run_share_dir = os.path.join(self.workflow.share_dir, stateful_id)
+        run_share_dir = os.path.join(wf.vars.share_dir, stateful_id)
 
         self._record_addon_row(
-            "ecr_image", f"{self.workflow.openci_tf_project}:{self.workflow.image_tag}",
-            f"ECR image {self.workflow.openci_tf_project}:{self.workflow.image_tag}",
-            repository_name=self.workflow.openci_tf_project,
-            image_tag=self.workflow.image_tag,
+            "ecr_image", f"{wf.vars.openci_tf_project}:{wf.vars.image_tag}",
+            f"ECR image {wf.vars.openci_tf_project}:{wf.vars.image_tag}",
+            repository_name=wf.vars.openci_tf_project,
+            image_tag=wf.vars.image_tag,
         )
 
         build_envs = {
-            "GHCR_IMAGE": self.workflow.ghcr_image,
-            "ECR_IMAGE_TAG": self.workflow.image_tag,
-            "OPENCI_TF_PROJECT": self.workflow.openci_tf_project,
+            "GHCR_IMAGE": wf.vars.ghcr_image,
+            "ECR_IMAGE_TAG": wf.vars.image_tag,
+            "OPENCI_TF_PROJECT": wf.vars.openci_tf_project,
             "STATEFUL_ID": stateful_id,
-            "TMP_BUCKET": self.workflow.tmp_bucket,
-            "SHARE_DIR": self.workflow.share_dir,
+            "TMP_BUCKET": wf.tmp_bucket,
+            "SHARE_DIR": wf.vars.share_dir,
             "WORKING_SUBDIR": "var/tmp/docker",
             "RUN_SHARE_DIR": run_share_dir,
             "CHROOTFILES_DEST_DIR": run_share_dir,
             "WORKING_DIR": run_share_dir,
             "SCRIPT_NAME": "copy-ghcr-to-ecr.sh",
-            "BUILD_TIMEOUT": self.workflow.build_timeout,
+            "BUILD_TIMEOUT": wf.vars.build_timeout,
             "DIRECT": "True",  # privileged CodeBuild - docker pull/push inside
-            "AWS_DEFAULT_REGION": self.workflow.aws_default_region,
+            "AWS_DEFAULT_REGION": wf.vars.aws_default_region,
             # CodeBuild receives a sealed environment rather than the parent
             # process environment, so the lifecycle method must be explicit.
             "METHOD": "create",
         }
-        if self.workflow.get_attr("compute_type"):
-            build_envs["BUILD_COMPUTE_TYPE"] = self.workflow.compute_type
+        if wf.get_attr("compute_type"):
+            build_envs["BUILD_COMPUTE_TYPE"] = wf.vars.compute_type
 
         env_vars = {
-            "CODEBUILD_PARAMS_HASH": self.workflow.serialize({
+            "CODEBUILD_PARAMS_HASH": wf.serialize({
                 "env_vars": build_envs,
                 "build_env_vars": build_envs}, json=False),
             "CHROOTFILES_DEST_DIR": run_share_dir,
-            "AWS_DEFAULT_REGION": self.workflow.aws_default_region,
+            "AWS_DEFAULT_REGION": wf.vars.aws_default_region,
             "WORKING_DIR": run_share_dir,
             "APP_NAME": "docker",
             "APP_DIR": "var/tmp/docker"
         }
 
         inputargs = {
-            "name": f"openci-tf-{self.workflow.install_name}-image-copy",
+            "name": f"openci-tf-{wf.vars.install_name}-image-copy",
             "env_vars": json.dumps(env_vars),
-            "timeout": int(self.workflow.build_timeout) + 600,
+            "timeout": int(wf.vars.build_timeout) + 600,
             "human_description": "openci-tf addon: copy the GHCR image to tenant ECR"
         }
-        if self.workflow.cloud_tags_hash:
-            inputargs["cloud_tags_hash"] = self.workflow.cloud_tags_hash
+        if wf.vars.cloud_tags_hash:
+            inputargs["cloud_tags_hash"] = wf.vars.cloud_tags_hash
 
-        self.workflow.image_copy_execgroup.insert(**inputargs)
+        wf.execgroups.image_copy_execgroup.insert(**inputargs)
         return True
 
     def run_deploy(self):
-        self.workflow.init_variables()
-        self.workflow.verify_variables()
+        wf = self.wf
+        self._declare_common_inputs()
+        wf.verify_variables()
         self._init_common()
         # The tofu roots (infra/foundation, infra/deploy) keep their state
         # under openci-tf's OWN backend in the tenant state bucket; this
@@ -419,13 +425,13 @@ class Main(newSchedWorkflow):
         # to read it). Its deleter is the tofu deploy stage with
         # METHOD=destroy; the outputs parameter is the absence evidence.
         self._record_addon_row(
-            "openci_tf_deploy", self.workflow.openci_tf_project,
-            f"openci-tf deploy {self.workflow.openci_tf_project}",
-            openci_tf_project=self.workflow.openci_tf_project,
-            state_bucket=self.workflow.remote_stateful_bucket,
+            "openci_tf_deploy", wf.vars.openci_tf_project,
+            f"openci-tf deploy {wf.vars.openci_tf_project}",
+            openci_tf_project=wf.vars.openci_tf_project,
+            state_bucket=wf.vars.remote_stateful_bucket,
             state_roots=["infra/foundation", "infra/deploy"],
             outputs_ssm_path=(
-                f"/openci-tf/install/{self.workflow.openci_tf_project}/config0_outputs"
+                f"/openci-tf/install/{wf.vars.openci_tf_project}/config0_outputs"
             ),
         )
         self._insert_tofu_stage(
@@ -437,8 +443,9 @@ class Main(newSchedWorkflow):
     def run_token(self):
         import os
 
-        self.workflow.init_variables()
-        self.workflow.verify_variables()
+        wf = self.wf
+        self._declare_common_inputs()
+        wf.verify_variables()
         self._init_common()
 
         if not os.environ.get("GITOPS_TOKEN"):
@@ -458,8 +465,9 @@ class Main(newSchedWorkflow):
         return True
 
     def run_register(self):
-        self.workflow.init_variables()
-        self.workflow.verify_variables()
+        wf = self.wf
+        self._declare_common_inputs()
+        wf.verify_variables()
         self._init_common()
         self._insert_stage(
             "register", 1200,
@@ -470,15 +478,16 @@ class Main(newSchedWorkflow):
     def run_record(self):
         import shlex
 
-        self.workflow.init_variables()
-        self.workflow.verify_variables()
+        wf = self.wf
+        self._declare_common_inputs()
+        wf.verify_variables()
         self._init_common()
 
         self._insert_stage(
             "record", 900,
             extra_env_vars={
-                "ATTEMPT_ID": self.workflow.attempt_id,
-                "INSTALL_NAME": self.workflow.install_name,
+                "ATTEMPT_ID": wf.vars.attempt_id,
+                "INSTALL_NAME": wf.vars.install_name,
             },
             human_description="openci-tf addon: record the addon resource")
 
@@ -497,10 +506,10 @@ class Main(newSchedWorkflow):
         # grant on that table (defect 47, run williaumwu_9cc4580700f34bd2a075dda13429c793).
         parts = [
             "config0", "gitops", "reregister",
-            f"repo={self.workflow.repo}",
-            f"state_bucket={self.workflow.remote_stateful_bucket}",
+            f"repo={wf.vars.repo}",
+            f"state_bucket={wf.vars.remote_stateful_bucket}",
         ]
-        self.workflow.add_external_cmd(
+        wf.add_external_cmd(
             cmd=" ".join(shlex.quote(part) for part in parts),
             role="gitops/tenant/execute",
             human_description="openci-tf addon: re-register pipeline state pairs",
@@ -509,15 +518,17 @@ class Main(newSchedWorkflow):
         return True
 
     def run_notify_success(self):
-        self.workflow.init_variables()
-        self.workflow.verify_variables()
+        wf = self.wf
+        self._declare_common_inputs()
+        wf.verify_variables()
         self._init_common()
         # run_complete reports Installed after the run is terminal.
         return True
 
     def run_notify_failure(self):
-        self.workflow.init_variables()
-        self.workflow.verify_variables()
+        wf = self.wf
+        self._declare_common_inputs()
+        wf.verify_variables()
         self._init_common()
         self._notify("FAILED", error="openci-tf add-on stage failed")
         return True

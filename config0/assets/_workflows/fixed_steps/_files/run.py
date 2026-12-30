@@ -3,44 +3,40 @@
 import json
 
 
-def run(workflowargs):
-    workflow = newWorkflow(workflowargs)
-    workflow.archive.run_timeout = 72000
-    workflow.parse.add_required(key="task", types="str")
-    workflow.parse.add_optional(key="builder_instructions", types="str", tags="build")
-    workflow.parse.add_required(key="build_command", types="str", tags="build")
-    workflow.parse.add_required(key="scenarios", types="str", tags="build")
-    workflow.parse.add_required(key="adapter", types="str", choices=["claude", "pi"], tags="models")
-    workflow.parse.add_required(key="model", types="str", tags="models")
-    workflow.parse.add_required(key="key_set_name", types="str", tags="models")
-    workflow.parse.add_required(key="tester_adapter", types="str", choices=["claude", "pi"], tags="build")
-    workflow.parse.add_required(key="tester_model", types="str", tags="build")
-    workflow.parse.add_required(key="tester_key_set_name", types="str", tags="build")
-    workflow.parse.add_required(key="hostname", types="str")
-    workflow.parse.add_required(key="artifact_prefix", types="str")
-    workflow.parse.add_required(key="repository_url", types="str")
-    workflow.parse.add_required(key="repository_credential_set_name", types="str")
-    workflow.parse.add_required(key="branch", types="str")
-    workflow.add_script("config0-hub:::aws::ai-code-check", "checker")
-    workflow.add_subworkflow("config0-hub:::aws::checked_build")
-    workflow.init_variables()
-    workflow.init_scripts()
-    workflow.init_subworkflows()
+def run(wf):
+    wf.run_timeout = 72000
+    task = wf.required("task", types="str")
+    wf.optional("builder_instructions", types="str", tags="build")
+    wf.required("build_command", types="str", tags="build")
+    wf.required("scenarios", types="str", tags="build")
+    wf.required("adapter", types="str", choices=["claude", "pi"], tags="models")
+    wf.required("model", types="str", tags="models")
+    wf.required("key_set_name", types="str", tags="models")
+    wf.required("tester_adapter", types="str", choices=["claude", "pi"], tags="build")
+    wf.required("tester_model", types="str", tags="build")
+    wf.required("tester_key_set_name", types="str", tags="build")
+    hostname = wf.required("hostname", types="str")
+    artifact_prefix = wf.required("artifact_prefix", types="str")
+    repository_url = wf.required("repository_url", types="str")
+    repository_credential_set_name = wf.required("repository_credential_set_name", types="str")
+    branch = wf.required("branch", types="str")
 
-    server = workflow.get_resource(resource_type="server", hostname=workflow.hostname,
-                                   must_be_one=True, overlay_tfstate=False)[0]
+    wf.add_script("config0-hub:::aws::ai-code-check", "checker")
+    wf.add_subworkflow("config0-hub:::aws::checked_build")
+
+    server = wf.get_resource(resource_type="server", hostname=hostname,
+                             must_be_one=True, overlay_tfstate=False)[0]
     for mode, description in (("prepare", "Prepare post.mjs from the post limit in Zeeter.txt"),
                               ("correct", "Format post.mjs and report remaining type errors")):
-        workflow.checker.run(display=True, timeout=600, human_description=description,
-                             env_vars={"AI_CHECK_PATH": json.dumps(["preparation", "zeeter", mode]), "AI_MODE": mode,
-                                       "AI_INSTANCE": server["instance_id"], "AI_BRANCH": workflow.branch,
-                                       "AI_REPOSITORY": workflow.repository_url, "AI_SET_NAME": workflow.repository_credential_set_name})
-    workflow.checked_build.insert(display=True, arguments={
-        "hostname": workflow.hostname, "artifact_prefix": workflow.artifact_prefix, "branch": workflow.branch,
-        "repository_url": workflow.repository_url, "repository_credential_set_name": workflow.repository_credential_set_name,
-        **workflow.get_tagged_vars(tag="models"), "task": workflow.task + "\nRepair the supplied validator first. "
+        wf.scripts.checker.run(display=True, timeout=600, human_description=description,
+                               env_vars={"AI_CHECK_PATH": json.dumps(["preparation", "zeeter", mode]), "AI_MODE": mode,
+                                         "AI_INSTANCE": server["instance_id"], "AI_BRANCH": branch,
+                                         "AI_REPOSITORY": repository_url, "AI_SET_NAME": repository_credential_set_name})
+    wf.workflows.checked_build.insert(display=True, arguments={
+        "hostname": hostname, "artifact_prefix": artifact_prefix, "branch": branch,
+        "repository_url": repository_url, "repository_credential_set_name": repository_credential_set_name,
+        **wf.get_tagged_vars(tag="models"), "task": task + "\nRepair the supplied validator first. "
         "Test canPublish at the limit and one character beyond it, then use it for creation and edits. "
         "Rerun strict type checks and tests after each repair.", "check_mode": "types",
-        **workflow.get_tagged_vars(tag="build"),
+        **wf.get_tagged_vars(tag="build"),
     }, human_description="Repair the file, build the app and recheck types and tests")
-    return workflow.get_results()

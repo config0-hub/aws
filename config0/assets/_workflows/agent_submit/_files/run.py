@@ -65,7 +65,7 @@ def _check_call(workflow):
     return task_schema
 
 
-def run(workflowargs):
+def run(wf):
     """Emit one submit order: one brief to one agent server, then park until its result.
 
     The order has the role agent/server/submit and runs two passes. The fire
@@ -81,114 +81,81 @@ def run(workflowargs):
     inside the run's run_timeout; a longer value is the author's mistake.
     """
 
-    workflow = newWorkflow(workflowargs)
-    workflow.archive.run_timeout = 7200
+    wf.run_timeout = 7200
 
     # The row's name: once per run. A second submit order with the same call
     # name in one run fails at its finalize pass.
-    workflow.parse.add_required(key="call_name",
-                                types="str")
+    call_name = wf.required("call_name", types="str")
 
     # The task text and the JSON Schema its result must match.
-    workflow.parse.add_required(key="task",
-                                types="str")
-
-    workflow.parse.add_required(key="task_schema",
-                                types="str")
+    task = wf.required("task", types="str")
+    wf.required("task_schema", types="str")
 
     # A server created with a dialogue capable runner can ask for replies.
     # Waiting for a reply counts against the original work deadline.
-    workflow.parse.add_optional(key="dialogue",
-                                types="bool")
-
-    workflow.parse.add_optional(key="adapter",
-                                default="claude",
-                                choices=["claude", "pi", "t3"],
-                                types="str")
-
-    workflow.parse.add_optional(key="model",
-                                types="str")
+    wf.optional("dialogue", types="bool")
+    adapter = wf.optional("adapter", default="claude", choices=["claude", "pi", "t3"], types="str")
+    wf.optional("model", types="str")
 
     # The model key's input variable set, named for the tool's variable
     # (ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN or OPENAI_API_KEY). The
     # server must have been granted it by name.
-    workflow.parse.add_required(key="key_set_name",
-                                types="str")
+    wf.required("key_set_name", types="str")
 
     # What the daemon clones: the branch head at clone time, never a commit.
-    workflow.parse.add_required(key="repository_url",
-                                types="str")
+    wf.required("repository_url", types="str")
 
     # Empty, the brief carries it empty and the daemon clones the
     # repository's default branch.
-    workflow.parse.add_optional(key="branch",
-                                default="",
-                                types="str")
+    wf.optional("branch", default="", types="str")
 
     # The read credential's input variable set, for a private repository.
-    workflow.parse.add_optional(key="repository_credential_set_name",
-                                types="str")
+    wf.optional("repository_credential_set_name", types="str")
 
     # Bounds: turns per agent process and the measured-spend cap of the order.
-    workflow.parse.add_required(key="max_turns",
-                                types="int")
-
-    workflow.parse.add_required(key="max_budget_usd",
-                                types="float")
+    max_turns = wf.required("max_turns", types="int")
+    max_budget_usd = wf.required("max_budget_usd", types="float")
 
     # The server, named one way: its hostname, its labels as a JSON object,
     # or its row id. A selector::: in config0.yaml can fill hostname or
     # server_id. An instance id is never an argument.
-    workflow.parse.add_optional(key="hostname",
-                                types="str")
-
-    workflow.parse.add_optional(key="server_labels",
-                                types="str")
-
-    workflow.parse.add_optional(key="server_id",
-                                types="str")
+    wf.optional("hostname", types="str")
+    server_labels_json = wf.optional("server_labels", types="str")
+    wf.optional("server_id", types="str")
 
     # The result row's labels, a JSON object of label names to values: a
     # reader matches the agent_result row by them.
-    workflow.parse.add_optional(key="labels",
-                                types="str")
+    labels_json = wf.optional("labels", types="str")
 
     # The customer's s3:// prefix the order's brief and artifacts go under,
     # inside the server's artifact_prefix grant.
-    workflow.parse.add_required(key="artifact_prefix",
-                                types="str")
+    wf.required("artifact_prefix", types="str")
 
     # P, the park: the work deadline is the fire pass plus P. The fire pass
     # itself keeps the order's short timeout of 900 s.
-    workflow.parse.add_optional(key="phase2complete_timeout",
-                                default=3600,
-                                types="int")
+    wf.optional("phase2complete_timeout", default=3600, types="int")
 
-    workflow.init_variables()
-
-    named = [key for key in ("hostname", "server_labels", "server_id") if workflow.get_attr(key)]
+    named = [key for key in ("hostname", "server_labels", "server_id") if wf.get_attr(key)]
     if len(named) != 1:
         raise ValueError(f"name the server one way: hostname, server_labels or server_id; got {named}")
 
-    task_schema = _check_call(workflow)
+    task_schema = _check_call(wf)
 
-    overide_values = {key: workflow.get_attr(key) for key in SUBMIT_KEYS if workflow.get_attr(key) is not None}
+    overide_values = {key: wf.get_attr(key) for key in SUBMIT_KEYS if wf.get_attr(key) is not None}
     overide_values["task_schema"] = task_schema
-    limits = (f"You have {workflow.max_turns} turns and {workflow.max_budget_usd:g} USD. Return before either limit."
-              if workflow.adapter == "claude" else f"You have {workflow.max_budget_usd:g} USD. Return before the spending limit.")
-    overide_values["task"] = f"{limits}\n\n{workflow.task}"
-    if workflow.get_attr("server_labels"):
-        server_labels = json.loads(workflow.server_labels)
+    limits = (f"You have {max_turns} turns and {max_budget_usd:g} USD. Return before either limit."
+              if adapter == "claude" else f"You have {max_budget_usd:g} USD. Return before the spending limit.")
+    overide_values["task"] = f"{limits}\n\n{task}"
+    if wf.get_attr("server_labels"):
+        server_labels = json.loads(server_labels_json)
         if not isinstance(server_labels, dict):
             raise ValueError("server_labels must be a JSON object of label names to values")
         overide_values["server_labels"] = server_labels
-    if workflow.get_attr("labels"):
-        labels = json.loads(workflow.labels)
+    if wf.get_attr("labels"):
+        labels = json.loads(labels_json)
         if not isinstance(labels, dict):
             raise ValueError("labels must be a JSON object of label names to values")
         overide_values["labels"] = labels
 
-    workflow.add_agent_submit_order(arguments=overide_values,
-                                    human_description=f'Submit "{workflow.call_name}" to an agent server')
-
-    return workflow.get_results()
+    wf.add_agent_submit_order(arguments=overide_values,
+                              human_description=f'Submit "{call_name}" to an agent server')

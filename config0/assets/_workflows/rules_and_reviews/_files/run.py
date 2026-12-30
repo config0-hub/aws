@@ -3,44 +3,41 @@
 import json
 
 
-def run(workflowargs):
-    workflow = newWorkflow(workflowargs)
-    workflow.archive.run_timeout = 72000
-    workflow.parse.add_required(key="task", types="str")
-    workflow.parse.add_optional(key="builder_instructions", types="str")
-    workflow.parse.add_required(key="build_command", types="str")
-    workflow.parse.add_required(key="scenarios", types="str")
-    workflow.parse.add_required(key="adapter", types="str", choices=["claude", "pi"], tags="models")
-    workflow.parse.add_required(key="model", types="str", tags="models")
-    workflow.parse.add_required(key="key_set_name", types="str", tags="models")
-    workflow.parse.add_required(key="review_adapter", types="str", choices=["claude", "pi"], tags="models")
-    workflow.parse.add_required(key="review_model", types="str", tags="models")
-    workflow.parse.add_required(key="review_key_set_name", types="str", tags="models")
-    workflow.parse.add_required(key="tester_adapter", types="str", choices=["claude", "pi"], tags="tester")
-    workflow.parse.add_required(key="tester_model", types="str", tags="tester")
-    workflow.parse.add_required(key="tester_key_set_name", types="str", tags="tester")
-    workflow.parse.add_required(key="hostname", types="str")
-    workflow.parse.add_required(key="artifact_prefix", types="str")
-    workflow.parse.add_required(key="repository_url", types="str")
-    workflow.parse.add_required(key="repository_credential_set_name", types="str")
-    workflow.parse.add_required(key="branch", types="str")
-    workflow.parse.add_optional(key="max_attempts", types="int", default=2)
-    workflow.add_subworkflow("config0-hub:::aws::ai_task")
-    workflow.add_script("config0-hub:::aws::require-ai-checks", "gate")
-    workflow.init_variables()
-    workflow.init_subworkflows()
-    workflow.init_scripts()
+def run(wf):
+    wf.run_timeout = 72000
+    task = wf.required("task", types="str")
+    builder_instructions = wf.optional("builder_instructions", types="str")
+    build_command = wf.required("build_command", types="str")
+    scenarios = wf.required("scenarios", types="str")
+    wf.required("adapter", types="str", choices=["claude", "pi"], tags="models")
+    wf.required("model", types="str", tags="models")
+    wf.required("key_set_name", types="str", tags="models")
+    wf.required("review_adapter", types="str", choices=["claude", "pi"], tags="models")
+    wf.required("review_model", types="str", tags="models")
+    wf.required("review_key_set_name", types="str", tags="models")
+    wf.required("tester_adapter", types="str", choices=["claude", "pi"], tags="tester")
+    wf.required("tester_model", types="str", tags="tester")
+    wf.required("tester_key_set_name", types="str", tags="tester")
+    hostname = wf.required("hostname", types="str")
+    artifact_prefix = wf.required("artifact_prefix", types="str")
+    repository_url = wf.required("repository_url", types="str")
+    repository_credential_set_name = wf.required("repository_credential_set_name", types="str")
+    branch = wf.required("branch", types="str")
+    max_attempts = wf.optional("max_attempts", types="int", default=2)
 
-    repo = {"hostname": workflow.hostname, "repository_url": workflow.repository_url,
-            "repository_credential_set_name": workflow.repository_credential_set_name}
+    wf.add_subworkflow("config0-hub:::aws::ai_task")
+    wf.add_script("config0-hub:::aws::require-ai-checks", "gate")
+
+    repo = {"hostname": hostname, "repository_url": repository_url,
+            "repository_credential_set_name": repository_credential_set_name}
     checks = [
         {"check_name": "build", "workflow": "config0-hub:::aws::check_build",
-         "arguments": {"build_command": workflow.build_command}},
+         "arguments": {"build_command": build_command}},
         {"check_name": "code", "workflow": "config0-hub:::aws::check_app_code",
          "arguments": {**repo, "check_mode": "structure"}},
         {"check_name": "scenarios", "workflow": "config0-hub:::aws::check_browser",
-         "arguments": {**repo, "artifact_prefix": workflow.artifact_prefix,
-                       **workflow.get_tagged_vars(tag="tester"), "scenarios": workflow.scenarios}},
+         "arguments": {**repo, "artifact_prefix": artifact_prefix,
+                       **wf.get_tagged_vars(tag="tester"), "scenarios": scenarios}},
     ]
     judges = [
         {"area": "behavior", "task": "Check Zeeter.txt against the app and tests. Prove a defect with a concrete "
@@ -57,19 +54,19 @@ def run(workflowargs):
         judge["task"] += (" Score 10 with findings [] when every check passed and you prove no defect. "
                           "Score 0 for a failed or unverified check or a proved defect. Report each proved "
                           "defect with reproducible evidence, even when all checks passed.")
-    if workflow.get_attr("builder_instructions"):
-        workflow.run_store.set(["builder_instructions", "zeeter"], workflow.builder_instructions)
+    if wf.get_attr("builder_instructions"):
+        wf.run_store.set(["builder_instructions", "zeeter"], builder_instructions)
     turns, budget = 160, 6.5
-    workflow.ai_task.insert(display=True, arguments={
-        **repo, "branch": workflow.branch, "artifact_prefix": workflow.artifact_prefix,
-        "task_name": "zeeter", "result_selector": "zeeter_group", "max_attempts": workflow.max_attempts,
-        "task": workflow.task + "\nKeep browser scripts in public/ and server dependencies outside it. "
+    wf.workflows.ai_task.insert(display=True, arguments={
+        **repo, "branch": branch, "artifact_prefix": artifact_prefix,
+        "task_name": "zeeter", "result_selector": "zeeter_group", "max_attempts": max_attempts,
+        "task": task + "\nKeep browser scripts in public/ and server dependencies outside it. "
                 "Review your own diff against Zeeter.txt and BUILD.md before submitting. "
                 "For each review finding reproduce the failure in the running app or dependency check, "
                 "repair it, rerun the same check and report the before and after evidence in summary.",
         "task_schema": json.dumps({"type": "object", "required": ["summary"],
                                    "properties": {"summary": {"type": "string"}}}),
-        **workflow.get_tagged_vars(tag="models"), "max_turns": turns, "max_budget_usd": budget,
+        **wf.get_tagged_vars(tag="models"), "max_turns": turns, "max_budget_usd": budget,
         "review_max_budget_usd": 0.5, "phase2complete_timeout": 3600, "threshold": 10,
         "checks": json.dumps(checks), "judges": json.dumps(judges),
         "final_judge_task": "Require both behavior and structure reviewers to score 10 with no open findings. "
@@ -78,6 +75,5 @@ def run(workflowargs):
         "objection or regression. For each give the rule, evidence, repair and way to verify it. "
         "Score 10 with findings [] only after both reviewers and all checks pass.",
     }, human_description="Build, check dependencies and answer both reviewers")
-    workflow.gate.run(display=True, timeout=120, human_description="Require passing checks on the accepted head",
-                      env_vars={"AI_TASK": "zeeter", "AI_REQUIRED": json.dumps([entry["check_name"] for entry in checks])})
-    return workflow.get_results()
+    wf.scripts.gate.run(display=True, timeout=120, human_description="Require passing checks on the accepted head",
+                        env_vars={"AI_TASK": "zeeter", "AI_REQUIRED": json.dumps([entry["check_name"] for entry in checks])})

@@ -23,9 +23,8 @@ def _init_common(workflow):
     import hashlib
     import re
 
-    if not workflow.remote_stateful_bucket:
-        workflow.set_variable("remote_stateful_bucket",
-                              workflow.bucket_names["stateful"])
+    if not workflow.vars.remote_stateful_bucket:
+        workflow.vars.remote_stateful_bucket = workflow.bucket_names["stateful"]
 
     gh_owner, gh_repo = workflow.repo.split("/", 1)
 
@@ -33,20 +32,16 @@ def _init_common(workflow):
                   f"{workflow.owner_id}-{gh_owner}-{gh_repo}".lower()).strip("-")
     digest = hashlib.sha256(
         f"{workflow.owner_id}/{gh_owner}/{gh_repo}".encode()).hexdigest()[:8]
-    workflow.set_variable("clone_token_ssm_path",
-                          f"/openci-tf/clone-token/{slug[:40]}-{digest}")
+    workflow.vars.clone_token_ssm_path = f"/openci-tf/clone-token/{slug[:40]}-{digest}"
 
-    if not workflow.trigger_id:
-        workflow.set_variable(
-            "trigger_id",
-            hashlib.sha256(
-                f"openci-tf-trigger:{workflow.owner_id}/{workflow.repo}".encode()
-            ).hexdigest()[:16])
+    if not workflow.vars.trigger_id:
+        workflow.vars.trigger_id = hashlib.sha256(
+            f"openci-tf-trigger:{workflow.owner_id}/{workflow.repo}".encode()
+        ).hexdigest()[:16]
 
     # The add-on identity every install row is stamped with (= the addon
     # record's _id; byte-identical to openci_tf_install._init_common).
-    workflow.set_variable("addon_resource_id",
-                          hashlib.md5(b"addon:openci_tf").hexdigest())
+    workflow.vars.addon_resource_id = hashlib.md5(b"addon:openci_tf").hexdigest()
 
 
 # Byte-identical to config0_cli.gitops.records.ADDON_DESTROY_ORDER (pinned by
@@ -70,12 +65,12 @@ def _addon_rows_by_type(workflow):
     ``addon_id``) cannot be enumerated: fail loud instead of reporting REMOVED
     over leaked infrastructure."""
     rows = workflow.get_resource(
-        match={"addon_id": workflow.addon_resource_id},
+        match={"addon_id": workflow.vars.addon_resource_id},
         overlay_tfstate=False,
     )
     if not rows:
         legacy = workflow.get_resource(
-            match={"_id": workflow.addon_resource_id},
+            match={"_id": workflow.vars.addon_resource_id},
             overlay_tfstate=False,
         )
         if legacy:
@@ -123,13 +118,13 @@ def _stage_env_vars(workflow, stage):
         "OPENCI_TF_PROJECT": workflow.openci_tf_project,
         "OPENCI_TF_REPO_URL": workflow.openci_tf_repo_url,
         "OPENCI_TF_GIT_REF": workflow.openci_tf_git_ref,
-        "STATE_BUCKET": workflow.remote_stateful_bucket,
+        "STATE_BUCKET": workflow.vars.remote_stateful_bucket,
         "ENGINE_NAME": workflow.engine_name,
-        "TRIGGER_ID": workflow.trigger_id,
+        "TRIGGER_ID": workflow.vars.trigger_id,
         "GITOPS_REPO": workflow.repo,
         "ACCOUNT_ALIAS": workflow.account_alias,
-        "CLONE_TOKEN_SSM_PATH": workflow.clone_token_ssm_path,
-        "ADDON_ID": workflow.addon_resource_id,
+        "CLONE_TOKEN_SSM_PATH": workflow.vars.clone_token_ssm_path,
+        "ADDON_ID": workflow.vars.addon_resource_id,
         "API_CALLER_ROLE_ARNS": workflow.api_caller_role_arns,
         "AWS_DEFAULT_REGION": workflow.aws_default_region
     }
@@ -148,7 +143,7 @@ def _insert_stage(workflow, stage, timeout, human_description):
     if workflow.cloud_tags_hash:
         inputargs["cloud_tags_hash"] = workflow.cloud_tags_hash
 
-    workflow.addon_execgroup.insert(**inputargs)
+    workflow.execgroups.addon_execgroup.insert(**inputargs)
 
 
 def _insert_tofu_stage(workflow, stage, build_timeout, human_description):
@@ -197,7 +192,7 @@ def _insert_tofu_stage(workflow, stage, build_timeout, human_description):
     if workflow.cloud_tags_hash:
         inputargs["cloud_tags_hash"] = workflow.cloud_tags_hash
 
-    workflow.tofu_execgroup.insert(**inputargs)
+    workflow.execgroups.tofu_execgroup.insert(**inputargs)
 
 
 def _insert_image_copy(workflow):
@@ -249,10 +244,10 @@ def _insert_image_copy(workflow):
     if workflow.cloud_tags_hash:
         inputargs["cloud_tags_hash"] = workflow.cloud_tags_hash
 
-    workflow.image_copy_execgroup.insert(**inputargs)
+    workflow.execgroups.image_copy_execgroup.insert(**inputargs)
 
 
-def run(workflowargs):
+def run(wf):
     """Tear an openci-tf add-on install down: the destroy INSTRUCTION the
     addon run_definition's destroy anchor executes (saas-api ``ADDON_DESTROY_WORKFLOWS``;
     the anchor's schedule_vars carry the install's persistent arguments plus
@@ -313,77 +308,65 @@ def run(workflowargs):
         )
     os.environ["METHOD"] = "destroy"
 
-    workflow = newWorkflow(workflowargs)
-    workflow.archive.run_timeout = 3600
+    wf.run_timeout = 3600
 
     # The install's persistent argument base (the same required keys as
     # openci_tf_install; saas-api overlays the removal workflow_id /
     # attempt_id / owner_id).
-    workflow.parse.add_required(key="repo", types="str")
-    workflow.parse.add_required(key="ghcr_image", types="str")
-    workflow.parse.add_required(key="image_tag", types="str")
-    workflow.parse.add_required(key="workflow_id", types="str")
-    workflow.parse.add_required(key="attempt_id", types="str")
-    workflow.parse.add_required(key="owner_id", types="str")
-    workflow.parse.add_required(key="account_alias", types="str")
-    workflow.parse.add_required(key="api_caller_role_arns", types="str")
-
-    workflow.parse.add_optional(key="engine_name", default="config0-xe", types="str")
-    workflow.parse.add_optional(key="remote_stateful_bucket", default=None, types="str")
-    workflow.parse.add_optional(key="openci_tf_project", default="openci-tf", types="str")
-    workflow.parse.add_optional(key="install_name", default="main", types="str")
-    workflow.parse.add_optional(key="aws_default_region", default="ap-northeast-1", types="str")
-    workflow.parse.add_optional(key="trigger_id", default=None, types="str")
-    workflow.parse.add_optional(key="openci_tf_repo_url",
-                                default="https://github.com/config0-hub/openci-tf.git",
-                                types="str")
-    workflow.parse.add_optional(
-        key="openci_tf_git_ref",
-        default="7a9978c2b84fb109570c110bbeb7be6f5d9403ef",
-        types="str",
-    )
-    workflow.parse.add_optional(key="build_timeout", types="int", default=1200)
+    wf.required("repo", types="str")
+    wf.required("ghcr_image", types="str")
+    wf.required("image_tag", types="str")
+    wf.required("workflow_id", types="str")
+    wf.required("attempt_id", types="str")
+    wf.required("owner_id", types="str")
+    wf.required("account_alias", types="str")
+    wf.required("api_caller_role_arns", types="str")
+    wf.optional("engine_name", default="config0-xe", types="str")
+    wf.optional("remote_stateful_bucket", default=None, types="str")
+    wf.optional("openci_tf_project", default="openci-tf", types="str")
+    wf.optional("install_name", default="main", types="str")
+    wf.optional("aws_default_region", default="ap-northeast-1", types="str")
+    wf.optional("trigger_id", default=None, types="str")
+    wf.optional("openci_tf_repo_url", default="https://github.com/config0-hub/openci-tf.git", types="str")
+    wf.optional("openci_tf_git_ref", default="7a9978c2b84fb109570c110bbeb7be6f5d9403ef", types="str")
+    wf.optional("build_timeout", types="int", default=1200)
     # CodeBuild compute size for the image copy and the tofu stages (AWS
     # values: BUILD_GENERAL1_SMALL|MEDIUM|LARGE|XLARGE|2XLARGE); no default,
     # the engine's own project default applies when unset.
-    workflow.parse.add_optional(key="compute_type", types="str")
-    workflow.parse.add_optional(key="tofu_version", types="str", default="1.13.11")
-    workflow.parse.add_optional(key="cloud_tags_hash", default='null')
-    workflow.parse.add_optional(key="share_dir", default="/var/tmp/share")
+    wf.optional("compute_type", types="str")
+    wf.optional("tofu_version", types="str", default="1.13.11")
+    wf.optional("cloud_tags_hash", default='null')
+    wf.optional("share_dir", default="/var/tmp/share")
 
-    workflow.add_execgroup("config0-hub:::aws::openci-tf-addon", "addon_execgroup")
-    workflow.add_execgroup("config0-hub:::aws::openci-tf-image-copy", "image_copy_execgroup")
-    workflow.add_execgroup("config0-hub:::aws::openci-tf-addon-tofu", "tofu_execgroup")
+    wf.add_execgroup("config0-hub:::aws::openci-tf-addon", "addon_execgroup")
+    wf.add_execgroup("config0-hub:::aws::openci-tf-image-copy", "image_copy_execgroup")
+    wf.add_execgroup("config0-hub:::aws::openci-tf-addon-tofu", "tofu_execgroup")
 
-    workflow.init_variables()
-    workflow.init_execgroups()
-    workflow.verify_variables()
-    _init_common(workflow)
+    wf.verify_variables()
+    _init_common(wf)
 
-    rows = _addon_rows_by_type(workflow)
+    rows = _addon_rows_by_type(wf)
 
     if rows.get("github_webhook") or rows.get("settings_item"):
-        _insert_stage(workflow, "register", 1200,
+        _insert_stage(wf, "register", 1200,
                       "openci-tf addon: close pipeline PRs and remove registration")
     # Always scheduled: the state, not the row, decides what the deploy stage
     # owns (it skips itself when nothing is left), so addresses orphaned by a
     # removal that already deleted the openci_tf_deploy row are still destroyed.
-    _insert_tofu_stage(workflow, "deploy", 2400,
+    _insert_tofu_stage(wf, "deploy", 2400,
                        "openci-tf addon: destroy deploy and foundation")
     if rows.get("openci_tf_deploy"):
-        _insert_stage(workflow, "openci_tf_deploy", 600,
+        _insert_stage(wf, "openci_tf_deploy", 600,
                       "openci-tf addon: delete the deploy row")
     if rows.get("ecr_image"):
-        _insert_image_copy(workflow)
-        _insert_stage(workflow, "ecr_image", 600,
+        _insert_image_copy(wf)
+        _insert_stage(wf, "ecr_image", 600,
                       "openci-tf addon: delete the image row")
     if rows.get("ecr_repository"):
-        _insert_tofu_stage(workflow, "ecr", 900,
+        _insert_tofu_stage(wf, "ecr", 900,
                            "openci-tf addon: destroy the ECR repository")
-        _insert_stage(workflow, "ecr_repository", 600,
+        _insert_stage(wf, "ecr_repository", 600,
                       "openci-tf addon: delete the repository row")
     if rows.get("ssm_parameter"):
-        _insert_stage(workflow, "token", 900,
+        _insert_stage(wf, "token", 900,
                       "openci-tf addon: delete the SSM parameters (clone token last)")
-
-    return workflow.get_results()
