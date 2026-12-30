@@ -42,6 +42,10 @@ npm install -g t3@0.1.18
 %{ if t3_chat_enabled ~}
 export CONFIG0_T3_CHAT_ENABLED=true
 %{ endif ~}
+%{ if ovis_chat_enabled ~}
+# install.sh installs and checks the pinned Ovis and Herdr runtime.
+export CONFIG0_OVIS_CHAT_ENABLED=true
+%{ endif ~}
 %{ if !t3_enabled ~}
 # install.sh writes /etc/config0-agent-runner.env and the systemd unit, then enables it.
 bash "$${DIST}/install.sh"

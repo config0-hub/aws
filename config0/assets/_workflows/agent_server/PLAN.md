@@ -24,7 +24,8 @@ composition may also run it, without the add-on identity.
   vCPUs), both tfvars only; `lifetime` (`permanent` or
   `per_run`, default `permanent`); `tailscale_enabled` (off), with `tailscale_join_set_name`
   (default `tailscale_join`), `tailscale_admin_set_name` (default `tailscale_admin`) and
-  `tailscale_tag` (default `tag:config0`); and the add-on identity `workflow_id`,
+  `tailscale_tag` (default `tag:config0`); `t3_chat_enabled` or `ovis_chat_enabled` (both off)
+  for order chat; and the add-on identity `workflow_id`,
   `attempt_id`, `owner_id`, optional.
 - `server`: with port 22 only, an `ec2_ssh_upload` subworkflow order for the key pair
   `agent-server-<hostname>`; `ec2_ssh_upload` reads `public_key` from `workflow.inputvars`.
@@ -42,6 +43,14 @@ composition may also run it, without the add-on identity.
   join set's path joins the named reads, and `tailscale_join_parameter_path` and
   `tailscale_tag` become tfvars for the boot join. After the server order, one
   `tailscale_device` subworkflow order (hostname, tag, admin set name) captures the device.
+- Order chat: `t3_chat_enabled` and `ovis_chat_enabled` exclude each other. Each needs a
+  `permanent` server, an `artifact_prefix` and `OPENAI_API_KEY` in `key_set_names`, and refuses
+  private T3, Tailscale and SSH. The enabled flag goes on the server row as `true` and as a label
+  with the value `"true"`. An `agent_submit` order names the server by hostname, row id or label,
+  and passes the matching adapter (`t3` or `ovis`) with `dialogue=true`.
+  Ovis chat also needs `instance_type=t3.micro` and an x86-64 image: its pinned programs are
+  x86-64 builds, so `t4g.micro` cannot run them. `public_subnet` stays available and off by
+  default. On, the server gets a public address and still no inbound port.
 - `notify_success`: with Tailscale on, reads the `tailscale_device` row and the server row
   of this schedule and merges `tailscale_hostname`, `tailscale_tag` and `tailscale_node_id`
   onto the server row with `update_resource`, with `tailscale: true` again. Then, only when the add-on route set
@@ -77,8 +86,9 @@ composition may also run it, without the add-on identity.
   credentials, restart the SSM agent); `agent_runner_boot.sh` through `templatefile` (the OS
   hostname set to `hostname` with `hostnamectl set-hostname`, Node 26
   from NodeSource, `claude` and `pi` pinned by `claude_version`, `pi_package` and `pi_version`,
-  the one fetch of the daemon link, `install.sh` with the queue URL, region, pruning age and
-  `max_concurrent`); then, with Tailscale on, the join below. The instance ignores later
+  the one fetch of the daemon link, `install.sh` with the queue URL, region, pruning age,
+  `max_concurrent` and, for Ovis chat, `CONFIG0_OVIS_CHAT_ENABLED=true`, which makes `install.sh`
+  install the pinned runtime); then, with Tailscale on, the join below. The instance ignores later
   `user_data` changes: a new link or setting takes a delete and re-add.
 - The Tailscale join: `tailscale_join.sh` through `templatefile`, with the
   parameter path, the server's region, the tag and the hostname. At first boot it installs

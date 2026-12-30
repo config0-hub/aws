@@ -150,17 +150,18 @@ resource "aws_instance" "server" {
   user_data = join("", [
     file("${path.module}/ssm_agent_register.sh"),
     templatefile("${path.module}/agent_runner_boot.sh", {
-      hostname        = var.hostname
-      daemon_pkg_url  = var.daemon_pkg_url
-      queue_url       = aws_sqs_queue.server.url
-      region          = data.aws_region.current.name
-      prune_age_days  = var.prune_age_days
-      max_concurrent  = var.max_concurrent
-      claude_version  = var.claude_version
-      pi_package      = var.pi_package
-      pi_version      = var.pi_version
-      t3_enabled      = var.t3_enabled
-      t3_chat_enabled = var.t3_chat_enabled
+      hostname          = var.hostname
+      daemon_pkg_url    = var.daemon_pkg_url
+      queue_url         = aws_sqs_queue.server.url
+      region            = data.aws_region.current.name
+      prune_age_days    = var.prune_age_days
+      max_concurrent    = var.max_concurrent
+      claude_version    = var.claude_version
+      pi_package        = var.pi_package
+      pi_version        = var.pi_version
+      t3_enabled        = var.t3_enabled
+      t3_chat_enabled   = var.t3_chat_enabled
+      ovis_chat_enabled = var.ovis_chat_enabled
     }),
     var.tailscale_join_parameter_path == null ? "" : templatefile("${path.module}/tailscale_join.sh", {
       region              = data.aws_region.current.name
@@ -201,8 +202,19 @@ resource "aws_instance" "server" {
     ignore_changes = [user_data]
 
     precondition {
-      condition     = !var.t3_chat_enabled || (!var.t3_enabled && var.tailscale_join_parameter_path == null && var.ssh_cidr == null)
+      condition     = !(var.t3_chat_enabled || var.ovis_chat_enabled) || (!var.t3_enabled && var.tailscale_join_parameter_path == null && var.ssh_cidr == null)
       error_message = "Order chat requires a server without private T3, Tailscale or SSH."
+    }
+
+    precondition {
+      condition     = !(var.t3_chat_enabled && var.ovis_chat_enabled)
+      error_message = "Choose either T3 or Ovis for order chat."
+    }
+
+    # The runner pins x86-64 builds, so an arm64 image could never start them.
+    precondition {
+      condition     = !var.ovis_chat_enabled || (var.instance_type == "t3.micro" && data.aws_ami.default.architecture == "x86_64")
+      error_message = "Ovis order chat requires a t3.micro instance and an x86-64 image."
     }
 
     precondition {

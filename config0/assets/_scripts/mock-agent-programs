@@ -34,6 +34,13 @@ def _program(results, version):
                 file.write(entry["append"]["line"] + "\n")
         return entry["result"]
 
+    def shaped(result, asked):
+        # The runner asks for the agent's summary beside the result when the task schema does not carry it.
+        if ('"required": ["attempt_summary", "result"]' in asked
+                or '{"attempt_summary": "...", "result": ...}' in asked):
+            return {"attempt_summary": "Printed a planted result.", "result": result}
+        return result
+
     if sys.argv[1:] == ["--version"]:
         print(version)
     elif Path(sys.argv[0]).name == "claude":
@@ -41,7 +48,7 @@ def _program(results, version):
         session = str(uuid.uuid4())
         emit("system", subtype="init", session_id=session)
         for line in sys.stdin:
-            result = answer(json.loads(line)["message"]["content"])
+            result = shaped(answer(json.loads(line)["message"]["content"]), " ".join(sys.argv))
             emit("result", subtype="success", session_id=session, total_cost_usd=0,
                  structured_output=result, result=json.dumps(result))
     else:
@@ -49,7 +56,7 @@ def _program(results, version):
         brief = sys.stdin.read()
         emit("session", version=3, id=sys.argv[sys.argv.index("--session-id") + 1])
         emit("turn_start")
-        result = answer(brief)
+        result = shaped(answer(brief), brief)
         emit("turn_end", message={"role": "assistant", "stopReason": "stop",
                                   "content": [{"type": "text", "text": json.dumps(result)}],
                                   "usage": {"cost": {"total": 0}}})

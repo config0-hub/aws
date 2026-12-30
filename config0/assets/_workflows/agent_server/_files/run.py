@@ -37,6 +37,10 @@ class Main(newSchedWorkflow):
     daemon, and starts it on the server's own queue. Later boots start the
     installed copy; delete and re-add a server to take a newer release.
 
+    With Ovis chat on, the same server also carries signed-in order
+    conversations through the runner's own outbound HTTPS. It opens no port
+    and its size stays t3.micro, because the pinned Ovis runtime is x86-64.
+
     With Tailscale on, the server joins the customer's tailnet at first boot:
     its instance role reads the `tailscale_join` set by name, and its user
     data carries the parameter path, never a secret. After the server order,
@@ -136,6 +140,10 @@ class Main(newSchedWorkflow):
         # Order chat uses a local T3 service without a private workspace.
         wf.optional("t3_chat_enabled", default="false", tags="tfvar", types="bool")
 
+        # Order chat uses the runner's local Ovis and Herdr runtime. Off by
+        # default, and only one chat runtime fits on a server.
+        wf.optional("ovis_chat_enabled", default="false", tags="tfvar", types="bool")
+
         wf.optional("tailscale_join_set_name", default="tailscale_join", types="str")
         wf.optional("tailscale_admin_set_name", default="tailscale_admin", types="str")
         wf.optional("tailscale_tag", default="tag:config0", types="str")
@@ -172,6 +180,29 @@ class Main(newSchedWorkflow):
 
         return hashlib.md5(f"addon:{self._addon_key()}".encode()).hexdigest()
 
+    def _chat_option(self):
+        """The order chat argument that is on, or None. Refuses what chat cannot share a server with."""
+        wf = self.wf
+
+        if wf.vars.ovis_chat_enabled:
+            option, others = "ovis_chat_enabled", ("t3_chat_enabled", "t3_enabled", "tailscale_enabled", "ssh_enabled")
+        elif wf.vars.t3_chat_enabled:
+            option, others = "t3_chat_enabled", ("t3_enabled", "tailscale_enabled", "ssh_enabled")
+        else:
+            return None
+        if wf.vars.lifetime != "permanent":
+            raise ValueError(f"{option} needs lifetime=permanent")
+        if any(wf.get_attr(other) for other in others):
+            raise ValueError(f"{option} cannot use {', '.join(others[:-1])} or {others[-1]}")
+        if not re.fullmatch(r"s3://[^/\s*?]+/[^/\s*?][^\s*?]*", wf.get_attr("artifact_prefix") or ""):
+            raise ValueError(f"{option} needs artifact_prefix s3://<bucket>/<prefix>")
+        if option == "ovis_chat_enabled" and wf.vars.instance_type != "t3.micro":
+            raise ValueError(
+                "ovis_chat_enabled needs instance_type=t3.micro: the pinned Ovis runtime is x86-64 "
+                f"and micro is the largest approved size, got {wf.vars.instance_type!r}"
+            )
+        return option
+
     def _inputvars_path(self, name):
         """One input variable set's SSM path, /config0/{owner_id}/inputvars/{name}."""
         import os
@@ -181,7 +212,7 @@ class Main(newSchedWorkflow):
             raise ValueError("CONFIG0_OWNER_ID environment variable is required")
         return f"/config0/{owner_id}/inputvars/{name}"
 
-    def _key_parameter_paths(self):
+    def _key_parameter_paths(self, chat_option):
         """The SSM paths of the named sets the instance role reads, comma-delimited for the tfvar.
 
         The key sets, and the join set with Tailscale on. A name that could
@@ -192,14 +223,14 @@ class Main(newSchedWorkflow):
 
         sets = wf.get_attr("key_set_names")
         if sets is None:
-            sets = "" if wf.vars.t3_chat_enabled else "CLAUDE_CODE_OAUTH_TOKEN,ANTHROPIC_API_KEY,OPENAI_API_KEY"
+            sets = "" if chat_option else "CLAUDE_CODE_OAUTH_TOKEN,ANTHROPIC_API_KEY,OPENAI_API_KEY"
         names = [("key_set_names", name.strip()) for name in sets.split(",")]
-        if wf.vars.t3_chat_enabled:
+        if chat_option:
             if ("key_set_names", "OPENAI_API_KEY") not in names:
-                raise ValueError("t3_chat_enabled needs OPENAI_API_KEY in key_set_names")
+                raise ValueError(f"{chat_option} needs OPENAI_API_KEY in key_set_names")
             if any(name in ("tailscale_join", "tailscale_admin", wf.vars.tailscale_join_set_name)
                    or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name) for _, name in names):
-                raise ValueError("T3 chat needs named input variable sets without Tailscale credentials")
+                raise ValueError(f"{chat_option} needs named input variable sets without Tailscale credentials")
         if wf.vars.tailscale_enabled:
             names.append(("tailscale_join_set_name", wf.vars.tailscale_join_set_name))
         for argument, name in names:
@@ -289,15 +320,8 @@ class Main(newSchedWorkflow):
         self._declare_common_inputs()
         wf.verify_variables()
 
-        if wf.vars.t3_chat_enabled:
-            if wf.vars.lifetime != "permanent":
-                raise ValueError("t3_chat_enabled needs lifetime=permanent")
-            if wf.vars.t3_enabled or wf.vars.tailscale_enabled or wf.vars.ssh_enabled:
-                raise ValueError("t3_chat_enabled cannot use t3_enabled, tailscale_enabled or ssh_enabled")
-            if not re.fullmatch(r"s3://[^/\s*?]+/[^/\s*?][^\s*?]*", wf.get_attr("artifact_prefix") or ""):
-                raise ValueError("t3_chat_enabled needs artifact_prefix s3://<bucket>/<prefix>")
-
-        key_parameter_paths = self._key_parameter_paths()
+        chat_option = self._chat_option()
+        key_parameter_paths = self._key_parameter_paths(chat_option)
         wf.set_variable("key_parameter_paths",
                         ",".join(key_parameter_paths),
                         tags="tfvar",
@@ -355,9 +379,10 @@ class Main(newSchedWorkflow):
         tf.include(values=values)
 
         labels = {"lifetime": wf.vars.lifetime}
-        if wf.vars.t3_chat_enabled:
-            tf.include(values={"t3_chat_enabled": True})
-            labels["t3_chat_enabled"] = "true"
+        if chat_option:
+            # FIRE checks the row value and, for Ovis, the label. An order can select by the label.
+            tf.include(values={chat_option: True})
+            labels[chat_option] = "true"
         tf.include(values={"labels": labels})
 
         # The server record's ids, as aws_ec2_server promotes them, with the
