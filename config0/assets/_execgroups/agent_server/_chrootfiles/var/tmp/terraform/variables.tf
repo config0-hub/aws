@@ -78,7 +78,7 @@ variable "ssh_cidr" {
 }
 
 variable "instance_type" {
-  description = "EC2 instance type."
+  description = "EC2 instance type. The plan accepts only t3.micro."
   type        = string
   default     = "t3.micro"
 }

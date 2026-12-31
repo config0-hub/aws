@@ -12,6 +12,14 @@ installed and a key set exists. With port 22 it writes the SSH set's reference r
 add-on schedule, so the worker resolves that set into `workflow.inputvars`. An author's own
 composition may also run it, without the add-on identity.
 
+## Before you reuse a server or a definition
+
+- An old stored definition may still name a larger size. Render it again and correct the size
+  before reuse. Never replay the old one, and never restart a stopped server as a side effect.
+- An order's `artifact_prefix` must sit under the server's own granted `artifact_prefix`, or the
+  order is refused. An ordinary order's S3 summary lasts as long as the chosen bucket keeps
+  objects. The temporary story bucket deletes them after one day. Config0 changes no bucket policy.
+
 ## The workflow (`_files/run.py`, Class Helper)
 
 - Arguments: `hostname`; `subnet_id`; `public_subnet` (off); `aws_default_region`; the
@@ -27,6 +35,8 @@ composition may also run it, without the add-on identity.
   `tailscale_tag` (default `tag:config0`); `t3_chat_enabled` or `ovis_chat_enabled` (both off)
   for order chat; and the add-on identity `workflow_id`,
   `attempt_id`, `owner_id`, optional.
+- Size: every server is a `t3.micro` (CON-349). `server` refuses another `instance_type` before
+  any order, so the per-run workflows that pass one through are refused here too.
 - `server`: with port 22 only, an `ec2_ssh_upload` subworkflow order for the key pair
   `agent-server-<hostname>`; `ec2_ssh_upload` reads `public_key` from `workflow.inputvars`.
   Then one Terraform order on the `agent_server` execgroup through `tf_executor`, with the
@@ -48,9 +58,8 @@ composition may also run it, without the add-on identity.
   private T3, Tailscale and SSH. The enabled flag goes on the server row as `true` and as a label
   with the value `"true"`. An `agent_submit` order names the server by hostname, row id or label,
   and passes the matching adapter (`t3` or `ovis`) with `dialogue=true`.
-  Ovis chat also needs `instance_type=t3.micro` and an x86-64 image: its pinned programs are
-  x86-64 builds, so `t4g.micro` cannot run them. `public_subnet` stays available and off by
-  default. On, the server gets a public address and still no inbound port.
+  `public_subnet` stays available and off by default. On, the server gets a public address and
+  still no inbound port.
 - `notify_success`: with Tailscale on, reads the `tailscale_device` row and the server row
   of this schedule and merges `tailscale_hostname`, `tailscale_tag` and `tailscale_node_id`
   onto the server row with `update_resource`, with `tailscale: true` again. Then, only when the add-on route set
@@ -80,6 +89,8 @@ composition may also run it, without the add-on identity.
 - NAT egress: the subnet's route table (its own, else the VPC's main table) must route
   `0.0.0.0/0` to a NAT gateway unless `public_subnet` is on. A precondition on the instance
   fails the plan, naming the subnet and the route table. Config0 creates no NAT gateway.
+- Size: a precondition on the instance fails the plan unless it is a `t3.micro` with an x86-64
+  image. A variable validation would also run on destroy and block removing a larger server.
 - The instance: the `ec2_server` execgroup's AMI read and root disk; no public address
   unless `public_subnet`; the key pair only with port 22.
 - User data on every server, in order: `ssm_agent_register.sh` (wait for the instance-profile

@@ -31,6 +31,9 @@ class Main(newSchedWorkflow):
     server exists. The port 22 option first uploads a key pair through
     `ec2_ssh_upload`, from the SSH set's `public_key` in wf.inputvars.
 
+    Every server is a t3.micro. Another instance_type fails the run before
+    any order, and the Terraform plan refuses it too.
+
     Every server runs the runner daemon (provisional). The run asks saas-api
     for the presigned daemon link (`wf.get_daemon_link()`), and the user
     data fetches it once at first boot, installs the two agent CLIs and the
@@ -38,8 +41,7 @@ class Main(newSchedWorkflow):
     installed copy; delete and re-add a server to take a newer release.
 
     With Ovis chat on, the same server also carries signed-in order
-    conversations through the runner's own outbound HTTPS. It opens no port
-    and its size stays t3.micro, because the pinned Ovis runtime is x86-64.
+    conversations through the runner's own outbound HTTPS. It opens no port.
 
     With Tailscale on, the server joins the customer's tailnet at first boot:
     its instance role reads the `tailscale_join` set by name, and its user
@@ -91,7 +93,8 @@ class Main(newSchedWorkflow):
         wf.optional("public_subnet", default="false", tags="tfvar", types="bool")
         wf.required("aws_default_region", tags="tfvar,resource,db,tf_exec_env", types="str")
 
-        # Instance size inputs, as aws_ec2_server takes them.
+        # Instance inputs, as aws_ec2_server takes them. run_server accepts
+        # only t3.micro.
         wf.optional("instance_type", default="t3.micro", tags="tfvar,db", types="str")
         wf.optional("ami_filter",
                     default='ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-*',
@@ -196,11 +199,6 @@ class Main(newSchedWorkflow):
             raise ValueError(f"{option} cannot use {', '.join(others[:-1])} or {others[-1]}")
         if not re.fullmatch(r"s3://[^/\s*?]+/[^/\s*?][^\s*?]*", wf.get_attr("artifact_prefix") or ""):
             raise ValueError(f"{option} needs artifact_prefix s3://<bucket>/<prefix>")
-        if option == "ovis_chat_enabled" and wf.vars.instance_type != "t3.micro":
-            raise ValueError(
-                "ovis_chat_enabled needs instance_type=t3.micro: the pinned Ovis runtime is x86-64 "
-                f"and micro is the largest approved size, got {wf.vars.instance_type!r}"
-            )
         return option
 
     def _inputvars_path(self, name):
@@ -319,6 +317,10 @@ class Main(newSchedWorkflow):
         wf = self.wf
         self._declare_common_inputs()
         wf.verify_variables()
+
+        # Raised here, not as choices, which would replace another size with the default without saying so.
+        if wf.vars.instance_type != "t3.micro":
+            raise ValueError(f"agent_server needs instance_type=t3.micro, got {wf.vars.instance_type!r}")
 
         chat_option = self._chat_option()
         key_parameter_paths = self._key_parameter_paths(chat_option)

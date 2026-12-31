@@ -211,10 +211,11 @@ resource "aws_instance" "server" {
       error_message = "Choose either T3 or Ovis for order chat."
     }
 
-    # The runner pins x86-64 builds, so an arm64 image could never start them.
+    # Every agent server is a t3.micro, which cannot start an arm64 image. This is
+    # not a variable validation, which would also block removing a larger server.
     precondition {
-      condition     = !var.ovis_chat_enabled || (var.instance_type == "t3.micro" && data.aws_ami.default.architecture == "x86_64")
-      error_message = "Ovis order chat requires a t3.micro instance and an x86-64 image."
+      condition     = var.instance_type == "t3.micro" && data.aws_ami.default.architecture == "x86_64"
+      error_message = "An agent server requires a t3.micro instance and an x86-64 image."
     }
 
     precondition {
