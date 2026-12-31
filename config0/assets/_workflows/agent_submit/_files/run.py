@@ -23,7 +23,7 @@ from jsonschema.validators import validator_for
 # Every value the submit order's fire pass reads from its inputted values
 # (config0_cli handlers/agent_submit.py), copied from the workflow arguments.
 SUBMIT_KEYS = (
-    "call_name", "task", "dialogue", "adapter", "model", "key_set_name",
+    "call_name", "task", "dialogue", "run_definition_tools", "adapter", "model", "key_set_name",
     "repository_url", "branch", "repository_credential_set_name",
     "max_turns", "max_budget_usd", "hostname", "server_id",
     "artifact_prefix", "phase2complete_timeout",
@@ -59,6 +59,8 @@ def _check_call(workflow):
             f"{workflow.adapter} takes the key set {' or '.join(ADAPTER_KEY_SETS[workflow.adapter])}, "
             f"not {workflow.key_set_name!r}"
         )
+    if workflow.get_attr("run_definition_tools") and workflow.adapter not in ("claude", "ovis"):
+        raise ValueError(f"run_definition_tools is built for the claude and ovis adapters, not {workflow.adapter}")
     if workflow.adapter == "ovis" and not workflow.get_attr("dialogue"):
         raise ValueError("ovis requires dialogue=true")
     if workflow.adapter in CHAT_SERVER_LABELS:
@@ -106,6 +108,15 @@ def run(wf):
     # Waiting for a reply counts against the original work deadline. The ovis
     # adapter is interactive only, so it needs dialogue=true.
     wf.optional("dialogue", types="bool")
+
+    # Give the agent tools to add, read, wait for and remove Run Workflows while
+    # it works. It acts as the person who started this run, on any Run Workflow
+    # that person's run can reach. A child that needs an agent needs a free slot:
+    # on this same server it waits behind this call unless max_concurrent is above 1.
+    # Built for claude and ovis. An ovis agent has no shell and no file tools, so a
+    # child is how it gets code written. Let the child save a branch, not the code.
+    # An agent server made before this release discards these orders: delete and re-add it.
+    wf.optional("run_definition_tools", types="bool")
     adapter = wf.optional("adapter", default="claude", choices=["claude", "pi", "t3", "ovis"], types="str")
     wf.optional("model", types="str")
 
