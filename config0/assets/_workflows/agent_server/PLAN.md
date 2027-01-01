@@ -28,8 +28,8 @@ composition may also run it, without the add-on identity.
   `ssh_set_name` only when on; `key_set_names` (default
   `CLAUDE_CODE_OAUTH_TOKEN,ANTHROPIC_API_KEY,OPENAI_API_KEY`); `artifact_prefix` (optional,
   the customer's `s3://<bucket>/<prefix>/` for briefs and artifacts); `prune_age_days` (default
-  7, the daemon's worktree pruning age) and `max_concurrent` (optional; unset, one order per two
-  vCPUs), both tfvars only; `lifetime` (`permanent` or
+  7, the daemon's worktree pruning age) and `max_concurrent` (default 2,
+  the orders the daemon runs at once), both tfvars only; `lifetime` (`permanent` or
   `per_run`, default `permanent`); `tailscale_enabled` (off), with `tailscale_join_set_name`
   (default `tailscale_join`), `tailscale_admin_set_name` (default `tailscale_admin`) and
   `tailscale_tag` (default `tag:config0`); `t3_chat_enabled` or `ovis_chat_enabled` (both off)
@@ -100,7 +100,9 @@ composition may also run it, without the add-on identity.
   the one fetch of the daemon link, `install.sh` with the queue URL, region, pruning age,
   `max_concurrent` and, for Ovis chat, `CONFIG0_OVIS_CHAT_ENABLED=true`, which makes `install.sh`
   install the pinned runtime); then, with Tailscale on, the join below. The instance ignores later
-  `user_data` changes: a new link or setting takes a delete and re-add.
+  `user_data` changes: a new link or setting takes a delete and re-add. The `MaxConcurrent` tag
+  records the limit at creation and is ignored the same way. The `max_concurrent` output reads it
+  onto the server row. A server created before the tag shows no limit.
 - The Tailscale join: `tailscale_join.sh` through `templatefile`, with the
   parameter path, the server's region, the tag and the hostname. At first boot it installs
   `curl` and `python3-boto3`, then Tailscale with its install script; reads the join set with

@@ -127,8 +127,8 @@ class Main(newSchedWorkflow):
         # The runner daemon's worktree pruning age, in days (design A3).
         wf.optional("prune_age_days", default=7, tags="tfvar", types="int")
 
-        # The orders the daemon runs at once. Unset, it runs one per two vCPUs.
-        wf.optional("max_concurrent", tags="tfvar", types="int")
+        # The server keeps the concurrency limit set at first boot.
+        wf.optional("max_concurrent", default=2, tags="tfvar", types="int")
 
         # Tailscale, off by default; the add-on route turns it on. On, the
         # instance role also reads the join set by name and the server joins

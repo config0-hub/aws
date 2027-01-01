@@ -189,6 +189,8 @@ resource "aws_instance" "server" {
       Name    = var.hostname
       Product = "agent_server"
     },
+    # The limit this server booted with, which the max_concurrent output reads.
+    var.max_concurrent == null ? {} : { MaxConcurrent = tostring(var.max_concurrent) },
   )
 
   depends_on = [time_sleep.instance_profile]
@@ -198,8 +200,9 @@ resource "aws_instance" "server" {
     # on every rerun, and the provider applies a user_data change by stopping
     # and starting the instance, which kills a running daemon. cloud-init runs
     # user data at the first boot only anyway: a later change (the link, a
-    # Tailscale toggle) takes a delete and re-add of the server.
-    ignore_changes = [user_data]
+    # Tailscale toggle) takes a delete and re-add of the server. The tag stays
+    # with the user data it describes, and an older server never gains one.
+    ignore_changes = [user_data, tags["MaxConcurrent"]]
 
     precondition {
       condition     = !(var.t3_chat_enabled || var.ovis_chat_enabled) || (!var.t3_enabled && var.tailscale_join_parameter_path == null && var.ssh_cidr == null)

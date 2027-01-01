@@ -40,3 +40,8 @@ output "queue_url" {
   description = "URL of the agent server's SQS queue."
   value       = aws_sqs_queue.server.url
 }
+
+output "max_concurrent" {
+  description = "The orders the server was created to run at once (null on a server created before the tag)."
+  value       = try(tonumber(aws_instance.server.tags["MaxConcurrent"]), null)
+}

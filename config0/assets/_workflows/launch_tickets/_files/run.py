@@ -41,7 +41,7 @@ def run(wf):
         arguments.update(ticket_ref=ticket["identifier"], parent_ticket=epic["identifier"],
                          parent_run_id=wf.run_id)
         request = {"owner": owner, "run_definition_name": f"{ticket['identifier']}-{suffix}".lower(),
-                   "yml_content": yaml.safe_dump(config, sort_keys=False), "family": epic["identifier"]}
+                   "yml_content": yaml.safe_dump(config, sort_keys=False), "project": epic["identifier"]}
         wf.scripts.start_run_definition.run(
             display=True, retries=1, timeout=600,
             human_description=f"Add the Run Workflow for {ticket['identifier']}",
