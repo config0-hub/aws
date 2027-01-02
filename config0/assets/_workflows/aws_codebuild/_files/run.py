@@ -188,7 +188,7 @@ def run(wf):
     wf.optional("build_timeout", default='444', tags="tfvar", types="str")
     wf.optional("compute_type", default='BUILD_GENERAL1_SMALL', tags="tfvar,db", types="str")
     wf.optional("privileged_mode", default=True, tags="tfvar", types="bool")
-    codebuild_env_vars_hash = wf.optional("codebuild_env_vars_hash", tags="tfvar", types="str")
+    codebuild_env_vars_hash = wf.optional("codebuild_env_vars_hash", types="str")
     wf.optional("description", tags="tfvar", types="str")
     wf.optional("buildspec_hash", tags="tfvar", types="str")
     wf.optional("prebuild_hash", types="str")
